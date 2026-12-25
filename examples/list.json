@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "mine": true,
+  "key": "a fictional key for the demo",
+  "private": [],
+  "profiles": [
+    {"url": "https://marafinch.example", "file": "pages/site.html", "accept": ["email"]},
+    {"url": "https://social.example/@marafinch", "file": "pages/social.html"},
+    {"url": "https://recipes.example/marafinch", "file": "pages/recipes.html"},
+    {"url": "https://crumbs.example", "file": "pages/crumbs.html", "apart": true}
+  ]
+}

@@ -1,0 +1,166 @@
+import { createHmac } from 'node:crypto'
+import { fingerprints, find, gravatars, plain, trackers } from './find.js'
+import { address, check, handle, validate } from './list.js'
+import { squash } from './page.js'
+import { read } from './read.js'
+
+const contact = ['email', 'phone', 'address', 'birthday', 'private']
+const initials = text => text.replace(/[\p{L}\p{M}\d]+/gu, word => [...word][0] + '•••')
+
+export function mask(kind, value) {
+  if (kind === 'phone' || kind === 'private' && !/\p{L}/u.test(value)) return '••••' + value.replace(/\D/g, '').slice(-2)
+  if (kind === 'email') return value[0] + '•••' + value.slice(value.lastIndexOf('@'))
+  if (kind === 'address' || kind === 'private') return value.includes('@') ? mask('email', value) : initials(value)
+  if (kind === 'tracker') return value.replace(/[A-Z\d]+$/, id => '••••' + id.slice(-3))
+  return value
+}
+
+// Two pages on one service share that service's own IDs and addresses, which says nothing about their owners.
+// Free hosts give every customer a subdomain and add no IDs of their own.
+function service(host) {
+  const parts = host.split('.')
+  if (/\.(github\.io|gitlab\.io|netlify\.app|vercel\.app|pages\.dev)$/.test(host)) return host
+  return parts.slice(parts.at(-1).length === 2 && parts.at(-2)?.length <= 3 ? -3 : -2).join('.')
+}
+
+const mailbox = /[\w.%+-]{1,64}@[\w.-]{1,255}/g
+
+function mentions(page, {name}) {
+  const target = name.toLowerCase()
+  const under = url => {
+    const found = address(url)?.name.toLowerCase()
+    return found === target || found?.startsWith(target + '/')
+  }
+  if (page.links.some(({url, seen}) => seen && under(url))) return {where: 'link', seen: true}
+  const spot = text => {
+    text = text.toLowerCase().replaceAll('twitter.com/', 'x.com/')
+    for (let at = text.indexOf(target); at >= 0; at = text.indexOf(target, at + 1)) {
+      if (/^$|[^\w-]/.test(text[at - 1] ?? '') && !/^[\w-]|^\.\w/.test(text.slice(at + target.length))) return true
+    }
+    return false
+  }
+  // "you@site.example" is an address, not a link to site.example.
+  const text = page.text.replace(mailbox, ' ')
+  if (spot(text)) return {where: 'text', seen: true}
+  if (page.links.some(({url}) => under(url)) || spot(page.source.replace(mailbox, ' '))) return {where: 'page source', seen: false}
+}
+
+function tie(a, b) {
+  const ties = []
+  const add = (by, value, where, seen) => ties.push({by, value, where, seen})
+  const elsewhere = service(a.host) !== service(b.host)
+  for (const [from, to] of [[a, b], [b, a]]) {
+    const link = mentions(from, to)
+    if (link) add('link', from.name + ' → ' + to.name, link.where, link.seen)
+  }
+  for (const [from, to] of [[a, b], [b, a]]) {
+    for (const {kind, key, value} of to.facts) {
+      if (kind !== 'name' || !/\S \S/.test(value) || ties.some(({by, value: known}) => by === 'name' && plain(known) === key)) continue
+      const says = text => (' ' + squash(plain(text)).replace(/[^\p{L}\d]+/gu, ' ') + ' ').includes(' ' + key.replace(/[^\p{L}\d]+/gu, ' ') + ' ')
+      if (says(from.text)) add('name', value, 'text', true)
+      else if (says(from.source)) add('name', value, 'page source', false)
+    }
+  }
+  const [user, other] = [a, b].map(page => handle(page.url))
+  if (user && user === other) add('username', user, 'page address', true)
+  if (elsewhere) {
+    for (const {kind, key, seen, where} of a.facts) {
+      const twin = ['email', 'phone'].includes(kind) && b.facts.find(fact => fact.kind === kind && fact.key === key)
+      if (twin) add(kind, key, seen ? twin.where : where, seen && twin.seen)
+    }
+    for (const [from, to] of [[a, b], [b, a]]) {
+      const site = !new URL(to.url).pathname.replace(/\/+$/, '')
+      const mail = site && from.facts.find(({kind, key}) => kind === 'email' && key.endsWith('@' + to.host))
+      if (mail && !ties.some(({by, value}) => by === 'email' && value === mail.key)) add('email', mail.key, mail.where, mail.seen)
+      const pictures = gravatars(from)
+      if (to.facts.some(({kind, key}) => kind === 'email' && fingerprints(key).some(hash => pictures.has(hash)))) {
+        add('picture', 'a Gravatar picture made from the same email', 'page source', false)
+      }
+    }
+    const [ids, others] = [trackers(a), trackers(b)]
+    for (const id of ids) if (others.has(id)) add('tracker', id, 'page source', false)
+  }
+  return ties
+}
+
+const agree = (kind, a, b) => {
+  const parts = [a, b].map(value => plain(value).split(',').map(part => part.replace(/[^\p{L}\d]+/gu, ' ').trim()))
+  const [x, y] = parts.map(value => value.join(' '))
+  return x === y || (' ' + x + ' ').includes(' ' + y + ' ') || (' ' + y + ' ').includes(' ' + x + ' ') || kind === 'location' && parts[0][0] === parts[1][0]
+}
+
+export function examine(list, pages, now = new Date()) {
+  const id = (...parts) => createHmac('sha256', list.key).update(JSON.stringify(parts)).digest('hex').slice(0, 12)
+  const secrets = [...list.private ?? [], ...list.profiles.flatMap(profile => profile.private ?? [])].map(plain)
+  const show = (kind, value) => contact.includes(kind) || kind === 'tracker' ? mask(kind, value)
+    : secrets.some(secret => plain(value).includes(secret)) ? initials(value) : value
+  const findings = []
+
+  const all = pages.map((page, i) => ({...page, ...list.profiles[i], host: address(page.url).host,
+    facts: page.status === 'not read' ? [] : find(page, [...list.private ?? [], ...list.profiles[i].private ?? []])}))
+  const readable = all.filter(page => page.status !== 'not read')
+
+  for (const page of all) {
+    for (const {kind, key, value, where, seen} of page.facts) {
+      findings.push({id: id(kind, key, page.name), kind, pages: [page.name], value: show(kind, value), where, hidden: !seen,
+        review: contact.includes(kind) && !page.accept?.includes(kind)})
+    }
+  }
+  readable.forEach((a, i) => readable.slice(i + 1).forEach(b => {
+    const apart = Boolean(a.apart || b.apart)
+    for (const {by, value, where, seen} of tie(a, b)) {
+      if (!apart && by !== 'link') continue
+      findings.push({id: id('tie', by, value, a.name, b.name), kind: 'tie', by, pages: a.apart ? [a.name, b.name] : [b.name, a.name],
+        value: show(by, value), where, hidden: !seen, review: apart})
+    }
+  }))
+  for (const kind of ['employer', 'location']) {
+    const said = readable.filter(page => !page.apart)
+      .map(page => ({page: page.name, values: page.facts.filter(fact => fact.kind === kind).map(fact => fact.value)}))
+      .filter(({values}) => values.length)
+    const clash = said.some((a, i) => said.slice(i + 1).some(b => !a.values.some(x => b.values.some(y => agree(kind, x, y)))))
+    if (!clash) continue
+    findings.push({id: id('mismatch', kind), kind: 'mismatch', by: kind, pages: said.map(({page}) => page),
+      value: said.map(({page, values}) => page + ': ' + values.map(value => show(kind, value)).join(' / ')).join(' · '), where: 'several pages', hidden: false, review: true})
+  }
+  return {
+    version: 1, tool: 'agent-footprint', list: id('list'), checked: now.toISOString(),
+    review: findings.filter(finding => finding.review).length,
+    pages: all.map(({name, url, status, reason, saved, apart}) => ({name, url, status, ...reason && {reason}, saved, apart: Boolean(apart)})),
+    findings
+  }
+}
+
+export async function audit(list, folder, progress = () => {}) {
+  validate(list)
+  // Different sites are read at the same time, pages on one site one after another.
+  const queues = new Map()
+  const pages = list.profiles.map(profile => {
+    const {host, name} = address(profile.url)
+    const page = Promise.resolve(queues.get(host)).then(() => { progress(name); return read(profile, folder) })
+    queues.set(host, page)
+    return page
+  })
+  return examine(list, await Promise.all(pages))
+}
+
+export function compare(before, after) {
+  for (const report of [before, after]) {
+    check(report?.version === 1 && report.tool === 'agent-footprint' && Array.isArray(report.findings) && Array.isArray(report.pages),
+      'Compare two reports saved with agent-footprint check --json')
+  }
+  check(before.list === after.list, 'These reports come from different lists, so their findings can’t be matched')
+  const has = (report, id) => report.findings.some(finding => finding.id === id)
+  const status = (report, name) => report.pages.find(page => page.name === name)?.status ?? 'not in the list'
+  const missing = before.findings.filter(finding => finding.review && !has(after, finding.id))
+  // A page that wasn't fully read can't show that something is gone.
+  const known = finding => finding.pages.every(name => status(after, name) === 'read')
+  return {
+    version: 1, from: before.checked, to: after.checked,
+    added: after.findings.filter(finding => finding.review && !before.findings.some(old => old.id === finding.id && old.review))
+      .map(finding => ({...finding, first_read: finding.pages.some(name => status(before, name) !== 'read')})),
+    gone: missing.filter(known),
+    unknown: missing.filter(finding => !known(finding)),
+    unread: after.pages.filter(page => page.status !== 'read').map(({name, status, reason}) => ({name, status, reason}))
+  }
+}

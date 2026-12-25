@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs, stripVTControlCharacters } from 'node:util'
+import { check, create } from './list.js'
+import { render, renderChanges } from './render.js'
+import { audit, compare } from './report.js'
+
+const help = `Agent Footprint 1.0.0 · What do your own public pages give away?
+
+  agent-footprint demo [--json]
+  agent-footprint init LIST.json URL... --mine
+  agent-footprint check LIST.json [--json] [--fail-on-review]
+  agent-footprint compare OLD.json NEW.json [--json] [--fail-on-new]
+
+  init      Write a list of your own pages. --mine confirms they are yours
+  check     Read each page as a signed-out visitor and report what it shows
+  compare   See what appeared or went away between two saved reports
+
+Only check contacts the network, and only the pages in your list. Emails, phone
+numbers, street addresses, birthdays and your private words are always masked.
+Exit 0 finished · 1 something to review or new (--fail-on-…) · 2 error`
+
+function load(path) {
+  let text
+  try {
+    const stat = statSync(path)
+    check(stat.isFile() && stat.size <= 16 * 1024 * 1024)
+    text = readFileSync(path, 'utf8')
+  } catch { throw new Error('Could not read ' + path + ' (JSON files up to 16 MiB)') }
+  try { return JSON.parse(text) } catch { throw new Error(path + ' is not valid JSON') }
+}
+
+const example = fileURLToPath(new URL('../examples/list.json', import.meta.url))
+const printable = text => stripVTControlCharacters(text).replace(/[\p{Cc}\p{Cf}]/gu, c => c === '\n' ? c : '�')
+const json = data => console.log(JSON.stringify(data, null, 2))
+const options = {demo: ['json'], init: ['mine'], check: ['json', 'fail-on-review'], compare: ['json', 'fail-on-new']}
+
+async function main(argv) {
+  const boolean = {type: 'boolean'}
+  const {values, positionals: [action, ...files]} = parseArgs({args: argv, allowPositionals: true, options: {
+    json: boolean, mine: boolean, 'fail-on-review': boolean, 'fail-on-new': boolean, help: {type: 'boolean', short: 'h'}, version: boolean
+  }})
+  if (values.version) return console.log('1.0.0')
+  if (values.help || !argv.length) return console.log(help)
+  const counts = {demo: files.length === 0, init: files.length >= 2, check: files.length === 1, compare: files.length === 2}
+  check(Object.hasOwn(options, action ?? '') && counts[action] && Object.keys(values).every(option => options[action].includes(option)),
+    'Unexpected arguments. See agent-footprint --help')
+
+  if (action === 'init') {
+    const [path, ...urls] = files
+    const list = create(urls, values.mine)
+    try { writeFileSync(path, JSON.stringify(list, null, 2) + '\n', {flag: 'wx', mode: 0o600}) }
+    catch (error) { throw new Error(error.code === 'EEXIST' ? path + ' already exists' : 'Could not write ' + path) }
+    return console.log(printable('Wrote ' + path + ' with ' + urls.length + (urls.length === 1 ? ' page' : ' pages') + '. Keep it private.'))
+  }
+  if (action === 'compare') {
+    const changes = compare(...files.map(load))
+    if (values.json) json(changes)
+    else console.log(printable(renderChanges(changes)))
+    if (values['fail-on-new'] && changes.added.length) process.exitCode = 1
+    return
+  }
+  const path = action === 'demo' ? example : files[0]
+  const report = await audit(load(path), dirname(resolve(path)), name => {
+    if (action === 'check' && process.stderr.isTTY) console.error(printable('Reading ' + name))
+  })
+  if (values.json) json(report)
+  else console.log(printable(render(report)))
+  if (values['fail-on-review'] && report.review) process.exitCode = 1
+}
+
+const argv = process.argv.slice(2)
+main(argv).catch(error => {
+  if (['demo', 'check', 'compare'].includes(argv[0]) && argv.includes('--json')) json({version: 1, error: error.message})
+  else console.error(printable('agent-footprint: ' + error.message))
+  process.exitCode = 2
+})

@@ -1,0 +1,17 @@
+{
+  "name": "@deepsearchapp/agent-footprint",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "See what your own public pages give away, and whether the accounts you keep apart can be tied together.",
+  "license": "MIT",
+  "repository": "github:deepsearchapp/agent-footprint",
+  "engines": {"node": ">=22"},
+  "bin": {"agent-footprint": "src/cli.js"},
+  "files": ["src", "examples", "SKILL.md", "art/cover.png"],
+  "scripts": {
+    "demo": "node src/cli.js demo",
+    "test": "node --test test/*.test.js",
+    "test:live": "node test/live.js"
+  }
+}

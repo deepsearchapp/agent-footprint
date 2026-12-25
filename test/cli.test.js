@@ -1,0 +1,84 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const cli = (...args) => spawnSync(process.execPath, ['src/cli.js', ...args], {encoding: 'utf8'})
+function workspace(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-footprint-'))
+  t.after(() => rmSync(dir, {recursive: true}))
+  return name => join(dir, name)
+}
+
+test('the demo output in the README is the real one', () => {
+  const {stdout, status} = cli('demo')
+  assert.equal(status, 0)
+  assert.ok(readFileSync('README.md', 'utf8').includes('```text\n' + stdout + '```'), 'Update the README')
+  assert.equal(cli('check', 'examples/list.json').stdout, stdout)
+})
+
+test('JSON output has the hidden ID that ties the two sites', () => {
+  const report = JSON.parse(cli('demo', '--json').stdout)
+  assert.deepEqual([report.version, report.review, report.pages.length], [1, 4, 4])
+  const {kind, pages, hidden, review} = report.findings.find(({by}) => by === 'tracker')
+  assert.deepEqual([kind, pages, hidden, review], ['tie', ['crumbs.example', 'marafinch.example'], true, true])
+})
+
+test('init writes a private file once', t => {
+  const path = workspace(t)('me.json')
+  assert.equal(cli('init', path, 'https://a.example').status, 2)
+  assert.ok(!existsSync(path))
+  const {status, stdout} = cli('init', path, 'https://a.example', 'https://b.example/you', '--mine')
+  assert.equal(status, 0)
+  assert.match(stdout, /2 pages/)
+  if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600)
+  const before = readFileSync(path, 'utf8')
+  assert.match(cli('init', path, 'https://c.example', '--mine').stderr, /already exists/)
+  assert.equal(readFileSync(path, 'utf8'), before)
+})
+
+test('exit codes separate a finished check, something to review and an error', t => {
+  const file = workspace(t)
+  assert.equal(cli('check', 'examples/list.json').status, 0)
+  assert.equal(cli('check', 'examples/list.json', '--fail-on-review').status, 1)
+  assert.equal(cli('check', 'missing.json').status, 2)
+  const report = JSON.parse(cli('demo', '--json').stdout)
+  writeFileSync(file('new.json'), JSON.stringify(report))
+  report.findings = report.findings.filter(({by}) => by !== 'tracker')
+  writeFileSync(file('old.json'), JSON.stringify(report))
+  assert.match(cli('compare', file('old.json'), file('new.json')).stdout, /1 new finding · 0 gone · 0 unknown[^]*Same tracking ID/)
+  assert.equal(cli('compare', file('old.json'), file('new.json')).status, 0)
+  assert.equal(cli('compare', file('old.json'), file('new.json'), '--fail-on-new').status, 1)
+  assert.equal(cli('compare', file('new.json'), file('old.json'), '--fail-on-new').status, 0)
+})
+
+test('mistyped commands and options are refused', () => {
+  for (const args of [['nope'], ['constructor'], ['check'], ['check', 'a', 'b'], ['demo', 'extra'], ['demo', '--mine'], ['compare', 'a'],
+    ['init', 'only.json', '--mine'], ['check', 'examples/list.json', '--fail'], ['check', 'package.json'], ['compare', 'package.json', 'package.json']]) {
+    const {status, stdout, stderr} = cli(...args)
+    assert.equal(status, 2, args.join(' '))
+    assert.equal(stdout, '')
+    assert.match(stderr, /^agent-footprint: /)
+  }
+  const {status, stdout, stderr} = cli('check', 'missing.json', '--json')
+  assert.deepEqual([status, stderr], [2, ''])
+  assert.match(JSON.parse(stdout).error, /missing\.json/)
+})
+
+test('a page cannot control the terminal', t => {
+  const file = workspace(t)
+  writeFileSync(file('page.html'), '<b itemprop="name">Mara\u001b[2J \u202eFinch</b>' + '<p>ordinary words</p>'.repeat(20))
+  writeFileSync(file('list.json'), JSON.stringify({version: 1, mine: true, key: 'a key used only in tests', profiles: [{url: 'https://a.example', file: 'page.html'}]}))
+  const {stdout, status} = cli('check', file('list.json'))
+  assert.equal(status, 0)
+  assert.match(stdout, /Mara/)
+  assert.doesNotMatch(stdout, /[\u001b\u202e]/)
+})
+
+test('the versions agree', () => {
+  const {version} = JSON.parse(readFileSync('package.json', 'utf8'))
+  assert.equal(cli('--version').stdout.trim(), version)
+  for (const path of ['README.md', 'src/read.js', 'src/cli.js']) assert.ok(readFileSync(path, 'utf8').includes(version), path)
+})

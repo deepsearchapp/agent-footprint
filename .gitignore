@@ -1,0 +1,8 @@
+node_modules/
+*.tgz
+
+# Your list, your reports and any pages you save are about you
+/*.json
+!/package.json
+/*.html
+/pages/

@@ -1,0 +1,134 @@
+import { createHash } from 'node:crypto'
+import { squash } from './page.js'
+
+const plain = text => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+const digits = text => text.replace(/\D/g, '')
+const list = value => value === undefined || value === null ? [] : Array.isArray(value) ? value : [value]
+
+const months = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?'
+const email = /(?<![\w.%+@-])[a-z\d][\w.%+-]{0,63}@(?:[a-z\d](?:[a-z\d-]{0,62})\.){1,4}[a-z]{2,24}(?![\w@-])/gi
+const spelled = /(?<![\w.%+-])([a-z\d][\w.%+-]{0,63}) ?[[({] ?at ?[\])}] ?([a-z\d-]{1,63}(?:(?: ?[[({] ?dot ?[\])}] ?|\.)[a-z\d-]{1,63}){0,3}(?: ?[[({] ?dot ?[\])}] ?|\.)[a-z]{2,24})\b/gi
+const phone = /(?<![\w.+/-])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}|\(\d{3}\) ?\d{3}[ .-]\d{4}|\d{3}([.-])\d{3}\1\d{4})(?![\w/-])/g
+const street = /\b\d{1,5}[a-z]? (?:[A-Z][\p{L}'’]+ ){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Boulevard|Blvd|Court|Ct|Terrace|Close|Crescent|Way)\b/gu
+const birthday = new RegExp(`\\b(?:born(?: on| in)?|birthday(?: is)?|date of birth|b-?day)\\b[ :–—-]{1,3}((?:\\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:${months})|(?:${months}) \\d{1,2}(?:st|nd|rd|th)?)(?:,? (?:19|20)\\d\\d)?|(?:19|20)\\d\\d(?:-\\d\\d-\\d\\d)?|\\d{1,2}[./]\\d{1,2}[./](?:19|20)\\d\\d)\\b`, 'gi')
+const proper = "(\\p{Lu}[\\p{L}\\d&'’-]*(?:,? \\p{Lu}[\\p{L}\\d&'’-]*){0,3})"
+const place = new RegExp(`\\b(?:[Bb]ased|[Ll]iving|I live) in ${proper}`, 'gu')
+const work = new RegExp(`\\b(?:I work|[Ww]orks|[Ww]orking) (?:at|for) @?${proper}`, 'gu')
+const tracker = /\b(?:G-[A-Z\d]{8,12}|GTM-[A-Z\d]{5,9}|UA-\d{4,10}-\d{1,3}|ca-pub-\d{10,20})\b/g
+
+const notMail = /\.(png|jpe?g|gif|svg|webp|avif|ico|css|js|mjs|json|html?)$|@(?:[\w-]+\.)*(?:sentry\.io|sentry\.wixpress\.com|noreply\.github\.com)$|^(?:no-?reply|git)@/i
+const mail = text => squash(text).toLowerCase().replace(/[.]+$/, '')
+
+// A date is described, never shown.
+function born(value) {
+  const year = /(19|20)\d\d/.test(value)
+  const day = new RegExp(`\\b(?:${months})\\b`, 'i').test(value) || /\d[-./]\d{1,2}([-./]|$)/.test(value)
+  return year && day ? 'full date' : year ? 'year' : 'day and month'
+}
+
+function placeName(value) {
+  if (typeof value === 'string') return squash(value)
+  if (!value || typeof value !== 'object') return ''
+  if (typeof value.name === 'string') return squash(value.name)
+  const {addressLocality: city, addressRegion: region, addressCountry: country} = value.address ?? value
+  return [city, region, typeof country === 'object' ? country?.name : country].filter(part => typeof part === 'string').map(squash).join(', ')
+}
+
+// Reads schema.org data. Contact details count wherever they are, but names, jobs and places only for a person.
+function structured(roots, add) {
+  let budget = 20_000
+  const profile = roots.flatMap(root => [root, ...list(root?.['@graph'])]).find(node => /ProfilePage/.test(list(node?.['@type']).join()))?.mainEntity
+  const walk = (node, key) => {
+    if (!node || typeof node !== 'object' || budget-- < 0) return
+    if (Array.isArray(node)) return node.forEach(item => walk(item, key))
+    const strings = name => list(node[name]).filter(value => typeof value === 'string' || typeof value === 'number').map(String)
+    strings('email').forEach(value => add('email', value))
+    strings('telephone').forEach(value => add('phone', value))
+    strings('streetAddress').forEach(value => add('address', value))
+    strings('birthDate').forEach(value => add('birthday', value))
+    if (profile ? node === profile : list(node['@type']).includes('Person') || key === 'author') {
+      strings('name').forEach(value => add('name', value))
+      for (const employer of list(node.worksFor)) add('employer', typeof employer === 'string' ? employer : String(employer?.name ?? ''))
+      for (const home of [...list(node.homeLocation), ...list(node.address)]) add('location', placeName(home))
+    }
+    for (const [name, value] of Object.entries(node)) if (!['comment', 'review'].includes(name)) walk(value, name)
+  }
+  roots.forEach(root => walk(root))
+}
+
+// Everything the page gives away: {kind, key, value, where, seen}. The key is the real value. It never leaves this process.
+export function find(page, privates) {
+  const found = new Map()
+  // On Mastodon and similar services you@host is the account's name, not a mailbox.
+  const account = page.name.replace(/^([^/]+)\/@?([^/]+)$/, '$2@$1').toLowerCase()
+  const put = (kind, key, value, where, seen) => {
+    const id = kind + '\0' + key
+    if (key && !found.has(id)) found.set(id, {kind, key, value, where, seen})
+  }
+  const add = (where, seen) => (kind, raw) => {
+    const value = squash(String(raw)).slice(0, 200)
+    if (kind === 'email') {
+      const key = mail(value.replace(/^mailto:/i, ''))
+      if (key.match(email)?.[0] === key && !notMail.test(key) && key !== account) put(kind, key, key, where, seen)
+    } else if (kind === 'phone') {
+      const key = digits(value)
+      if (key.length >= 7 && key.length <= 15) put(kind, key, key, where, seen)
+    } else if (kind === 'birthday') put(kind, born(value) + plain(value), born(value), where, seen)
+    else if (kind === 'employer') put(kind, plain(value).replace(/^@/, ''), value.replace(/^@/, ''), where, seen)
+    else put(kind, plain(value), value, where, seen)
+  }
+
+  const text = add('text', true)
+  for (const [kind, pattern] of [['email', email], ['phone', phone], ['address', street]]) {
+    for (const [value] of page.text.matchAll(pattern)) text(kind, value)
+  }
+  for (const [, user, host] of page.text.matchAll(spelled)) text('email', user + '@' + host.replace(/ ?[[({] ?dot ?[\])}] ?/gi, '.'))
+  for (const [kind, pattern] of [['birthday', birthday], ['location', place], ['employer', work]]) {
+    for (const [, value] of page.text.matchAll(pattern)) text(kind, value)
+  }
+  for (const {url} of page.links) {
+    const [, scheme, value] = /^(mailto|tel):([^?]*)/i.exec(url) ?? []
+    let target = value
+    try { target = decodeURIComponent(value ?? '') } catch { /* Use it as written */ }
+    if (scheme) add('link', true)(scheme.toLowerCase() === 'tel' ? 'phone' : 'email', target)
+  }
+
+  // Everything below is in the page but not in front of a visitor.
+  const about = {worksFor: 'employer', homeLocation: 'location', telephone: 'phone', streetAddress: 'address', birthDate: 'birthday'}
+  for (const [prop, value] of page.props) {
+    add('labelled data', page.text.includes(value))(about[prop] ?? (prop === 'address' ? 'location' : prop), value)
+  }
+  const description = page.meta.description ?? page.meta['og:description'] ?? ''
+  const hidden = add('page description', false)
+  for (const [value] of description.matchAll(email)) hidden('email', value)
+  for (const [value] of description.matchAll(phone)) hidden('phone', value)
+  for (const [kind, pattern] of [['birthday', birthday], ['location', place], ['employer', work]]) {
+    for (const [, value] of description.matchAll(pattern)) hidden(kind, value)
+  }
+  if (/^\p{Lu}[\p{L}'’.-]+( [\p{L}'’.-]+){1,3}$/u.test(page.meta.author ?? '')) hidden('name', page.meta.author)
+  structured(page.data, add('structured data', false))
+  for (const {email: value, repo} of page.commits) add('commits in ' + repo, false)('email', value)
+  for (const [value] of page.source.matchAll(email)) add('page source', false)('email', value)
+
+  // The owner's own words. Long numbers match however they are written.
+  const spots = [['text', page.text], ['page title', page.title], ['page description', description], ['page source', page.source]]
+  for (const word of privates) {
+    const number = digits(word).length >= 7 && !/\p{L}/u.test(word)
+    const tidy = value => number ? value.replace(/(\d)[ ().\-/]+(?=\d)/g, '$1') : squash(plain(value))
+    const wanted = number ? digits(word) : squash(plain(word))
+    const inside = value => {
+      for (let at = value.indexOf(wanted); at >= 0; at = value.indexOf(wanted, at + 1)) {
+        if (!/[\p{L}\d]/u.test((value[at - 1] ?? ' ')) && !/[\p{L}\d]/u.test(value[at + wanted.length] ?? ' ')) return true
+      }
+      return false
+    }
+    const spot = spots.find(([, value]) => inside(tidy(value)))
+    if (spot) put('private', wanted, word, spot[0], spot[0] === 'text')
+  }
+  return [...found.values()]
+}
+
+export const trackers = page => new Set((page.source.match(tracker) ?? []).map(id => id.replace(/^(UA-\d+)-\d+$/, '$1')))
+export const gravatars = page => new Set([...page.source.matchAll(/gravatar\.com\/avatar\/([\da-f]{64}|[\da-f]{32})/gi)].map(([, hash]) => hash.toLowerCase()))
+export const fingerprints = value => ['md5', 'sha256'].map(type => createHash(type).update(value).digest('hex'))
+export { plain }
