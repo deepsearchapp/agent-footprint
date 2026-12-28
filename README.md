@@ -1,4 +1,4 @@
-![Agent Footprint. An anonymous blog and a baker's website share one hidden tracking ID.](art/cover.png)
+![Agent Footprint: the sole of a sneaker with a fingerprint for its tread](art/cover.jpg)
 
 # Agent Footprint
 
