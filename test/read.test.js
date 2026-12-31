@@ -90,3 +90,26 @@ test('commits are read only on request, and a refusal is reported', async t => {
   assert.equal(refused.status, 'partly read')
   assert.match(refused.reason, /Commits weren’t read.*60 requests/)
 })
+
+test('every identity in the commits is read, and yours are told apart', async t => {
+  const asked = []
+  const made = (author, login, committer = {name: 'GitHub', email: 'noreply@github.com'}, by = 'web-flow') =>
+    ({commit: {author, committer}, author: login && {login}, committer: by && {login: by}})
+  const you = {name: 'You There', email: 'you@mail.example'}
+  const history = {
+    small: [made(you, 'You'), made({name: 'you there', email: 'you@laptop.example'}, null), made({name: 'Sam Reed', email: 'sam@mail.example'}, null),
+      made(you, 'You', {name: 'Mara Finch', email: 'mara@mail.example'}, 'marafinch')],
+    busy: Array.from({length: 100}, () => made({name: 'Kim', email: 'kim@mail.example'}, 'kim'))
+  }
+  t.mock.method(globalThis, 'fetch', async url => {
+    asked.push(url)
+    if (url.startsWith('https://github.com/')) return new Response(words, {headers: html})
+    if (url.includes('/users/')) return Response.json([{name: 'small'}, {name: 'busy'}])
+    return Response.json(url.includes('/small/') ? history.small : url.includes('author=') ? [made({name: 'You There', email: 'old@mail.example'}, 'You')] : history.busy)
+  })
+  const {commits, people} = await read({url: 'https://github.com/you', commits: true}, '.')
+  assert.deepEqual(commits, [{email: 'you@mail.example', repo: 'small'}, {email: 'you@laptop.example', repo: 'small'}, {email: 'old@mail.example', repo: 'busy'}])
+  assert.deepEqual(people.filter(({own}) => !own).map(({email, login, repo}) => [email, login, repo]),
+    [['noreply@github.com', 'web-flow', 'small'], ['sam@mail.example', '', 'small'], ['mara@mail.example', 'marafinch', 'small'], ['kim@mail.example', 'kim', 'busy']])
+  assert.equal(asked.length, 5, 'a second request only for the busy repository')
+})

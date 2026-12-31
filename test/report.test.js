@@ -7,12 +7,12 @@ import { render, renderChanges } from '../src/render.js'
 import { compare, examine, mask } from '../src/report.js'
 
 const filler = '<p>' + 'Some ordinary words about bread. '.repeat(5) + '</p>'
-// pages: {address: [html, settings]}
+// pages: {address: [html, settings, the people in its commits]}
 function report(pages, extra = {}, statuses = {}) {
   const profiles = Object.entries(pages).map(([url, [, settings]]) => ({url: 'https://' + url, ...settings}))
   const list = validate({version: 1, mine: true, key: 'a key used only in tests', private: [], profiles, ...extra})
-  return examine(list, Object.entries(pages).map(([url, [html]]) => ({name: address('https://' + url).name, url: 'https://' + url,
-    status: 'read', saved: true, commits: [], ...statuses[url] ? {status: statuses[url], reason: 'Test'} : parse(html + filler, 'https://' + url)})))
+  return examine(list, Object.entries(pages).map(([url, [html, , people = []]]) => ({name: address('https://' + url).name, url: 'https://' + url,
+    status: 'read', saved: true, commits: people.filter(({own}) => own), people, ...statuses[url] ? {status: statuses[url], reason: 'Test'} : parse(html + filler, 'https://' + url)})))
 }
 const ties = (a, b, urls = ['real.example', 'apart.example']) => report({[urls[0]]: [a, {}], [urls[1]]: [b, {apart: true}]})
   .findings.filter(finding => finding.kind === 'tie').map(({by, hidden, review}) => [by, hidden, review])
@@ -45,6 +45,39 @@ test('coincidences are not ties', () => {
   const shared = '<script>"G-ABCDEFGH12"</script><p>help@service.example'
   assert.deepEqual(ties(shared, shared, ['service.example/one', 'service.example/two']), [], 'both come from the service')
   assert.deepEqual(ties(shared, shared, ['one.github.io', 'two.github.io']).map(([by]) => by), ['email', 'tracker'], 'free hosts add no ID')
+})
+
+test('two accounts on one service are tied by what their owner gave away', () => {
+  const urls = ['service.example/one', 'service.example/two']
+  assert.deepEqual(ties('<p>me@mail.example', '<p>me@mail.example', urls), [['email', false, true]])
+  assert.deepEqual(ties('<!-- me@mail.example -->', '<p>me@mail.example', urls), [['email', true, true]])
+  assert.deepEqual(ties('<p>+1 202-555-0142', '<p>+1 (202) 555-0142', urls), [['phone', false, true]])
+  const hash = createHash('sha256').update('me@mail.example').digest('hex')
+  assert.deepEqual(ties('<p>me@mail.example', `<img src="https://gravatar.com/avatar/${hash}">`, urls), [['picture', true, true]])
+  assert.deepEqual(ties('<!-- team@vendor.example -->', '<!-- team@vendor.example -->', urls), [], 'the code of every page can hold it')
+})
+
+test('a commit made with another identity ties the two accounts', () => {
+  const by = (name, email, login) => ({name, email, login, own: false, repo: 'reviews'})
+  const found = (main, html, person) => report({[main]: [html, {}], 'github.com/crumbcritic': ['', {apart: true, commits: true}, [person]]})
+    .findings.map(({kind, by, pages, where}) => [by ?? kind, pages[0], where])
+  const place = ['github.com/crumbcritic', 'commits in reviews']
+  const name = '<b itemprop="name">Mara Finch</b>'
+  assert.deepEqual(found('github.com/marafinch', '', by('mara', 'x@mail.example', 'MaraFinch')), [['username', ...place]])
+  assert.deepEqual(found('social.example/@marafinch', '', by('marafinch', 'x@mail.example', '')), [['username', ...place]])
+  assert.deepEqual(found('mara.example', '<p>me@mail.example', by('mara', 'me@mail.example', '')).slice(1), [['email', ...place]])
+  assert.deepEqual(found('mara.example', '', by('mara', 'me@mara.example', '')), [['email', ...place]])
+  assert.deepEqual(found('mara.example', name, by('Mara Finch', 'x@mail.example', '')).slice(1), [['name', ...place]])
+  assert.deepEqual(found('mara.example', name, by('Someone Else', 'someone@else.example', 'someone')), [['name', 'mara.example', 'labelled data']], 'other people stay out')
+  const both = [by('Someone Else', 'someone@else.example', 'someone')]
+  assert.deepEqual(report({'github.com/marafinch': ['', {commits: true}, both], 'github.com/crumbcritic': ['', {apart: true, commits: true}, both]}).findings, [])
+})
+
+test('a hidden tie says where it is on the page kept apart', () => {
+  const me = repo => [{name: 'mara', email: 'me@mail.example', login: '', own: true, repo}]
+  const where = apart => report({'a.example': ['', {apart: apart === 'a'}, me('a')], 'b.example': ['', {apart: apart === 'b'}, me('b')]})
+    .findings.find(({kind}) => kind === 'tie').where
+  assert.deepEqual([where('a'), where('b')], ['commits in a', 'commits in b'])
 })
 
 test('pages that are not kept apart only report links, without a warning', () => {
@@ -121,9 +154,33 @@ test('lists need your confirmation and only hold web pages', () => {
   refuse({profiles: [{url: 'https://a.example', accept: ['tie']}]}, /accept/)
   refuse({profiles: [{url: 'https://a.example/you', commits: true}]}, /GitHub profile/)
   refuse({profiles: [{url: 'https://github.com/you/repo/tree', commits: true}]}, /GitHub profile/)
+  refuse({profiles: [{url: 'https://github.com/you/repo', commits: true}]}, /GitHub profile/)
+  assert.ok(validate({...list, profiles: [{url: 'https://github.com/me', commits: true}]}), 'a name can have two letters')
+})
+
+test('accounts that only differ in the query are different pages', () => {
+  const you = 'https://news.ycombinator.com/user?id=you'
+  const list = create([you, 'https://news.ycombinator.com/user?id=me2', 'https://scholar.example/citations?user=AbC&hl=en', 'https://scholar.example/citations?hl=en&user=XyZ'], true)
+  assert.deepEqual(list.profiles.map(({url}) => address(url).name),
+    ['news.ycombinator.com/user?id=you', 'news.ycombinator.com/user?id=me2', 'scholar.example/citations?user=AbC', 'scholar.example/citations?user=XyZ'])
+  assert.throws(() => create([you, you + '&utm_source=x#top'], true), /twice/)
+  const link = id => ties('', `<a href="https://news.ycombinator.com/user?id=${id}">x</a>`, ['news.ycombinator.com/user?id=you', 'apart.example'])
+  assert.deepEqual([link('you'), link('stranger')], [[['link', false, true]], []])
+  assert.deepEqual(ties('', '<a href="https://social.example/@you?id=7">x</a>', ['social.example/@you', 'apart.example']), [['link', false, true]])
 })
 
 test('usernames come from profile addresses only', () => {
   const names = ['https://a.example/@You', 'https://a.example/in/you-2/', 'https://a.example/', 'https://a.example/about.html', 'https://a.example/2026/12/25/post'].map(handle)
   assert.deepEqual(names, ['you', 'you-2', undefined, undefined, undefined])
+})
+
+test('a username is read from the part of the address that names the account', () => {
+  const names = {
+    'https://news.ycombinator.com/user?id=You': 'you', 'https://medium.example/@you/my-first-loaf-1a2b': 'you', 'https://video.example/@you/videos': 'you',
+    'https://blog.example/author/you': 'you', 'https://people.example/~you/index.html': 'you', 'https://social.example/@about': 'about',
+    'https://a.example/about': undefined, 'https://a.example/en/contact/': undefined, 'https://a.example/blog/my-first-loaf': undefined,
+    'https://a.example/2026/my-first-loaf': undefined, 'https://scholar.example/citations?user=AbCdEf': undefined
+  }
+  for (const [url, name] of Object.entries(names)) assert.equal(handle(url), name, url)
+  assert.deepEqual(ties('', '', ['real.example/about', 'apart.example/about']), [])
 })
