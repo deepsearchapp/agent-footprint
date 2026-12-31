@@ -7,20 +7,28 @@ const words = value => value === undefined || Array.isArray(value) && value.leng
   value.every(word => typeof word === 'string' && word.trim().length >= 3 && word.length <= 200)
 const accepts = ['email', 'phone', 'address', 'birthday']
 
+// A few sites keep the account in the query, like news.ycombinator.com/user?id=you.
+const account = url => [...url.searchParams].find(([name, id]) => /^(id|u|uid|user|user_?id)$/i.test(name) && id)
+// Parts of a site rather than accounts on it: /about, /blog/my-post or /2026/my-post.
+const section = /^(about(-?me)?|archives?|articles|bio|blog|contact|home|impressum|imprint|index|links|notes|now|portfolio|posts?|press|projects?|resume|uses|work|writing|(19|20)\d\d|.*\.(html?|php))$/i
+
 // Two spellings of one page: http or https, www., a final slash, a #section and ?tracking don't matter.
 export function address(value) {
   let url
   try { url = new URL(value) } catch { return }
   if (!/^https?:$/.test(url.protocol) || url.username || url.password) return
   const host = url.host.replace(/^(www|m|mobile)\./, '').replace(/^twitter\.com$/, 'x.com')
-  return {url: url.href, host, name: host + url.pathname.replace(/\/+$/, '')}
+  const id = account(url)
+  return {url: url.href, host, name: host + url.pathname.replace(/\/+$/, '') + (id ? '?' + new URLSearchParams([id]) : '')}
 }
 
 export function handle(value) {
-  const parts = new URL(value).pathname.split('/').filter(Boolean)
-  const last = (parts.at(-1) ?? '').replace(/^[@~]/, '')
-  return parts.length && parts.length <= 2 && /^[\p{L}\d_][\p{L}\d_.-]{2,}$/u.test(last) && !/\.(html?|php)$/i.test(last)
-    ? last.toLowerCase() : undefined
+  const url = new URL(value)
+  const parts = url.pathname.split('/').filter(Boolean)
+  const marked = parts.find(part => /^[@~]./.test(part))
+  const name = url.host === 'news.ycombinator.com' ? url.searchParams.get('id') : marked ? marked.slice(1)
+    : parts.length <= 2 && !account(url) && !parts.some(part => section.test(part)) ? parts.at(-1) : undefined
+  return name && /^[\p{L}\d_][\p{L}\d_.-]{2,}$/u.test(name) ? name.toLowerCase() : undefined
 }
 
 export function create(urls, mine) {
@@ -49,7 +57,7 @@ export function validate(list) {
     check(profile.accept === undefined || Array.isArray(profile.accept) && profile.accept.every(kind => accepts.includes(kind)),
       at + ': "accept" can hold ' + accepts.join(', '))
     check(words(profile.private), at + ': "private" must be a list of words or phrases with 3 to 200 characters')
-    check(!profile.commits || page.host === 'github.com' && handle(profile.url), at + ': "commits" only works for a GitHub profile')
+    check(!profile.commits || /^github\.com\/[\w-]+$/i.test(page.name), at + ': "commits" only works for a GitHub profile')
   })
   return list
 }

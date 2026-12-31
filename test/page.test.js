@@ -23,6 +23,18 @@ test('ordinary numbers, files and handles are not contact details', () => {
   assert.deepEqual(see('<meta property="profile:username" content="You@social.example">', [], 'social.example/@you'), [])
 })
 
+test('form placeholders and error-reporting keys are not addresses', () => {
+  assert.deepEqual(see('<input type="email" placeholder="you@example.com"><script>dsn = "https://abc123@errors.vendor.example/4"</script>'), [])
+  assert.deepEqual(keys('<!-- me@you.example https://you.example/@me hi@you.example -->', 'email'), ['me@you.example', 'hi@you.example'])
+})
+
+test('a commit shows your name and email, and private words in any commit', () => {
+  const people = [{name: 'Mara Finch', email: 'me@mail.example', login: 'you', own: true, repo: 'bread'}, {name: 'Sam Reed', email: 'sam@mail.example', login: '', own: false, repo: 'mill'}]
+  const page = {name: 'github.com/you', commits: [{email: 'me@mail.example', repo: 'bread'}], people, ...parse('', 'https://github.com/you')}
+  assert.deepEqual(find(page, ['sam reed', 'Harbour Row']).filter(({other}) => !other).map(({kind, key, where}) => [kind, key, where]),
+    [['email', 'me@mail.example', 'commits in bread'], ['name', 'mara finch', 'commits in bread'], ['private', 'sam reed', 'commits in mill']])
+})
+
 test('birthdays are described and never kept as a value to show', () => {
   const said = html => find({name: 'x', commits: [], ...parse(html, 'https://you.example/')}, []).map(({value}) => value)
   assert.deepEqual(said('<p>Born on 9 May 1990.'), ['full date'])

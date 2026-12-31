@@ -15,7 +15,7 @@ export function mask(kind, value) {
   return value
 }
 
-// Two pages on one service share that service's own IDs and addresses, which says nothing about their owners.
+// Two pages on one service share that service's own IDs and email addresses, which says nothing about their owners.
 // Free hosts give every customer a subdomain and add no IDs of their own.
 function service(host) {
   const parts = host.split('.')
@@ -29,7 +29,7 @@ function mentions(page, {name}) {
   const target = name.toLowerCase()
   const under = url => {
     const found = address(url)?.name.toLowerCase()
-    return found === target || found?.startsWith(target + '/')
+    return found === target || found?.startsWith(target + '/') || found?.startsWith(target + '?')
   }
   if (page.links.some(({url, seen}) => seen && under(url))) return {where: 'link', seen: true}
   const spot = text => {
@@ -49,6 +49,7 @@ function tie(a, b) {
   const ties = []
   const add = (by, value, where, seen) => ties.push({by, value, where, seen})
   const elsewhere = service(a.host) !== service(b.host)
+  const personal = email => elsewhere || service(email.split('@')[1]) !== service(a.host)
   for (const [from, to] of [[a, b], [b, a]]) {
     const link = mentions(from, to)
     if (link) add('link', from.name + ' → ' + to.name, link.where, link.seen)
@@ -57,26 +58,35 @@ function tie(a, b) {
     for (const {kind, key, value} of to.facts) {
       if (kind !== 'name' || !/\S \S/.test(value) || ties.some(({by, value: known}) => by === 'name' && plain(known) === key)) continue
       const says = text => (' ' + squash(plain(text)).replace(/[^\p{L}\d]+/gu, ' ') + ' ').includes(' ' + key.replace(/[^\p{L}\d]+/gu, ' ') + ' ')
+      const commit = from.people?.find(({name}) => says(name))
       if (says(from.text)) add('name', value, 'text', true)
       else if (says(from.source)) add('name', value, 'page source', false)
+      else if (commit) add('name', value, 'commits in ' + commit.repo, false)
     }
   }
   const [user, other] = [a, b].map(page => handle(page.url))
   if (user && user === other) add('username', user, 'page address', true)
+  else for (const [{people = []}, wanted] of [[a, other], [b, user]]) {
+    const commit = people.find(({name, login}) => [name, login].some(known => known.toLowerCase() === wanted))
+    if (commit) add('username', wanted, 'commits in ' + commit.repo, false)
+  }
+  for (const {kind, key, seen, where, other: theirs} of a.facts) {
+    const twin = ['email', 'phone'].includes(kind) && b.facts.find(fact => fact.kind === kind && fact.key === key && !(theirs && fact.other))
+    // On one service, its own address or one that is only in the code of both pages says nothing about their owners.
+    if (!twin || kind === 'email' && (!personal(key) || !elsewhere && [where, twin.where].every(place => place === 'page source'))) continue
+    // If neither is on screen, say where it is on the page that should be separate.
+    add(kind, key, seen || !twin.seen && !a.apart ? twin.where : where, seen && twin.seen)
+  }
+  for (const [from, to] of [[a, b], [b, a]]) {
+    const site = elsewhere && !new URL(to.url).pathname.replace(/\/+$/, '')
+    const mail = site && from.facts.find(({kind, key}) => kind === 'email' && key.endsWith('@' + to.host))
+    if (mail && !ties.some(({by, value}) => by === 'email' && value === mail.key)) add('email', mail.key, mail.where, mail.seen)
+    const pictures = gravatars(from)
+    if (to.facts.some(({kind, key, other}) => kind === 'email' && !other && personal(key) && fingerprints(key).some(hash => pictures.has(hash)))) {
+      add('picture', 'a Gravatar picture made from the same email', 'page source', false)
+    }
+  }
   if (elsewhere) {
-    for (const {kind, key, seen, where} of a.facts) {
-      const twin = ['email', 'phone'].includes(kind) && b.facts.find(fact => fact.kind === kind && fact.key === key)
-      if (twin) add(kind, key, seen ? twin.where : where, seen && twin.seen)
-    }
-    for (const [from, to] of [[a, b], [b, a]]) {
-      const site = !new URL(to.url).pathname.replace(/\/+$/, '')
-      const mail = site && from.facts.find(({kind, key}) => kind === 'email' && key.endsWith('@' + to.host))
-      if (mail && !ties.some(({by, value}) => by === 'email' && value === mail.key)) add('email', mail.key, mail.where, mail.seen)
-      const pictures = gravatars(from)
-      if (to.facts.some(({kind, key}) => kind === 'email' && fingerprints(key).some(hash => pictures.has(hash)))) {
-        add('picture', 'a Gravatar picture made from the same email', 'page source', false)
-      }
-    }
     const [ids, others] = [trackers(a), trackers(b)]
     for (const id of ids) if (others.has(id)) add('tracker', id, 'page source', false)
   }
@@ -101,8 +111,8 @@ export function examine(list, pages, now = new Date()) {
   const readable = all.filter(page => page.status !== 'not read')
 
   for (const page of all) {
-    for (const {kind, key, value, where, seen} of page.facts) {
-      findings.push({id: id(kind, key, page.name), kind, pages: [page.name], value: show(kind, value), where, hidden: !seen,
+    for (const {kind, key, value, where, seen, other} of page.facts) {
+      if (!other) findings.push({id: id(kind, key, page.name), kind, pages: [page.name], value: show(kind, value), where, hidden: !seen,
         review: contact.includes(kind) && !page.accept?.includes(kind)})
     }
   }

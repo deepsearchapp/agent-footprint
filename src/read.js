@@ -54,7 +54,8 @@ async function download(url) {
   throw new Error('It redirects too many times')
 }
 
-// GitHub puts the author's email in every public commit. Only read when the list says "commits": true.
+// Every public commit holds the name and email Git was set up with, which may belong to another account.
+// Only read when the list says "commits": true.
 async function commits(user) {
   const api = async path => {
     const response = await get('https://api.github.com/' + path, 'application/vnd.github+json')
@@ -67,18 +68,32 @@ async function commits(user) {
   }
   const found = new Map()
   const repos = (await api(`users/${encodeURIComponent(user)}/repos?type=owner&sort=pushed&per_page=30`)).filter(repo => !repo.fork).slice(0, 5)
-  for (const {name} of repos) {
-    for (const {commit} of await api(`repos/${encodeURIComponent(user)}/${encodeURIComponent(name)}/commits?author=${encodeURIComponent(user)}&per_page=100`)) {
-      const email = commit?.author?.email
-      if (typeof email === 'string' && !found.has(email.toLowerCase())) found.set(email.toLowerCase(), name)
+  for (const {name: repo} of repos) {
+    const path = `repos/${encodeURIComponent(user)}/${encodeURIComponent(repo)}/commits?per_page=100`
+    const recent = await api(path)
+    // In a busy repository your own commits can be further back.
+    const older = recent.length < 100 ? [] : await api(path + '&author=' + encodeURIComponent(user))
+    for (const {commit, author, committer} of [...recent, ...older]) {
+      for (const [person, account] of [[commit?.author, author], [commit?.committer, committer]]) {
+        if (typeof person?.email !== 'string') continue
+        const who = {email: person.email.toLowerCase(), name: String(person.name ?? user), login: String(account?.login ?? '')}
+        const key = JSON.stringify(who)
+        if (!found.has(key)) found.set(key, {...who, repo})
+      }
     }
   }
-  return [...found].map(([email, repo]) => ({email, repo}))
+  // GitHub links a commit to an account by its email. If it can't, the name on your other commits shows that it's yours.
+  const you = login => login.toLowerCase() === user.toLowerCase()
+  const names = new Set([user, ...[...found.values()].filter(({login}) => you(login)).map(({name}) => name)].map(name => name.toLowerCase()))
+  const people = [...found.values()].map(who => ({...who, own: who.login ? you(who.login) : names.has(who.name.toLowerCase())}))
+  const emails = new Map()
+  for (const {own, email, repo} of people) if (own && !emails.has(email)) emails.set(email, repo)
+  return {commits: [...emails].map(([email, repo]) => ({email, repo})), people}
 }
 
 export async function read(profile, folder) {
   const {name} = address(profile.url)
-  const page = {name, url: profile.url, saved: Boolean(profile.file), status: 'read', commits: []}
+  const page = {name, url: profile.url, saved: Boolean(profile.file), status: 'read', commits: [], people: []}
   try {
     let html, url = profile.url
     if (profile.file) {
@@ -100,7 +115,7 @@ export async function read(profile, folder) {
     Object.assign(page, {status: 'partly read', reason: 'It never mentions “' + user + '”, so it may be a sign-in page. ' + save})
   }
   if (profile.commits) {
-    try { page.commits = await commits(user) }
+    try { Object.assign(page, await commits(name.split('/')[1])) }
     catch (error) { Object.assign(page, {status: 'partly read', reason: 'Commits weren’t read. ' + error.message}) }
   }
   return page

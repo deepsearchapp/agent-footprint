@@ -6,7 +6,8 @@ const digits = text => text.replace(/\D/g, '')
 const list = value => value === undefined || value === null ? [] : Array.isArray(value) ? value : [value]
 
 const months = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?'
-const email = /(?<![\w.%+@-])[a-z\d][\w.%+-]{0,63}@(?:[a-z\d](?:[a-z\d-]{0,62})\.){1,4}[a-z]{2,24}(?![\w@-])/gi
+// The key in https://key@errors.example/1 is not a mailbox.
+const email = /(?<![\w.%+@-]|:\/\/)[a-z\d][\w.%+-]{0,63}@(?:[a-z\d](?:[a-z\d-]{0,62})\.){1,4}[a-z]{2,24}(?![\w@-])/gi
 const spelled = /(?<![\w.%+-])([a-z\d][\w.%+-]{0,63}) ?[[({] ?at ?[\])}] ?([a-z\d-]{1,63}(?:(?: ?[[({] ?dot ?[\])}] ?|\.)[a-z\d-]{1,63}){0,3}(?: ?[[({] ?dot ?[\])}] ?|\.)[a-z]{2,24})\b/gi
 const phone = /(?<![\w.+/-])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}|\(\d{3}\) ?\d{3}[ .-]\d{4}|\d{3}([.-])\d{3}\1\d{4})(?![\w/-])/g
 const street = /\b\d{1,5}[a-z]? (?:[A-Z][\p{L}'’]+ ){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Boulevard|Blvd|Court|Ct|Terrace|Close|Crescent|Way)\b/gu
@@ -16,7 +17,7 @@ const place = new RegExp(`\\b(?:[Bb]ased|[Ll]iving|I live) in ${proper}`, 'gu')
 const work = new RegExp(`\\b(?:I work|[Ww]orks|[Ww]orking) (?:at|for) @?${proper}`, 'gu')
 const tracker = /\b(?:G-[A-Z\d]{8,12}|GTM-[A-Z\d]{5,9}|UA-\d{4,10}-\d{1,3}|ca-pub-\d{10,20})\b/g
 
-const notMail = /\.(png|jpe?g|gif|svg|webp|avif|ico|css|js|mjs|json|html?)$|@(?:[\w-]+\.)*(?:sentry\.io|sentry\.wixpress\.com|noreply\.github\.com)$|^(?:no-?reply|git)@/i
+const notMail = /\.(png|jpe?g|gif|svg|webp|avif|ico|css|js|mjs|json|html?)$|@(?:[\w-]+\.)*(?:sentry\.io|sentry\.wixpress\.com|noreply\.github\.com|example\.(?:com|net|org))$|^(?:no-?reply|git)@/i
 const mail = text => squash(text).toLowerCase().replace(/[.]+$/, '')
 
 // A date is described, never shown.
@@ -56,20 +57,21 @@ function structured(roots, add) {
   roots.forEach(root => walk(root))
 }
 
-// Everything the page gives away: {kind, key, value, where, seen}. The key is the real value. It never leaves this process.
+// Everything the page gives away: {kind, key, value, where, seen, other}. The key is the real value. It never leaves this process.
+// With "other" it's somebody's email in the commits, which only matters if it's also on another of your pages.
 export function find(page, privates) {
   const found = new Map()
   // On Mastodon and similar services you@host is the account's name, not a mailbox.
   const account = page.name.replace(/^([^/]+)\/@?([^/]+)$/, '$2@$1').toLowerCase()
-  const put = (kind, key, value, where, seen) => {
+  const put = (kind, key, value, where, seen, other = false) => {
     const id = kind + '\0' + key
-    if (key && !found.has(id)) found.set(id, {kind, key, value, where, seen})
+    if (key && !found.has(id)) found.set(id, {kind, key, value, where, seen, other})
   }
-  const add = (where, seen) => (kind, raw) => {
+  const add = (where, seen, other) => (kind, raw) => {
     const value = squash(String(raw)).slice(0, 200)
     if (kind === 'email') {
       const key = mail(value.replace(/^mailto:/i, ''))
-      if (key.match(email)?.[0] === key && !notMail.test(key) && key !== account) put(kind, key, key, where, seen)
+      if (key.match(email)?.[0] === key && !notMail.test(key) && key !== account) put(kind, key, key, where, seen, other)
     } else if (kind === 'phone') {
       const key = digits(value)
       if (key.length >= 7 && key.length <= 15) put(kind, key, key, where, seen)
@@ -109,9 +111,15 @@ export function find(page, privates) {
   structured(page.data, add('structured data', false))
   for (const {email: value, repo} of page.commits) add('commits in ' + repo, false)('email', value)
   for (const [value] of page.source.matchAll(email)) add('page source', false)('email', value)
+  const people = page.people ?? []
+  for (const {name, email: value, own, repo} of people) {
+    add('commits in ' + repo, false, true)('email', value)
+    if (own && /\S \S/.test(name)) add('commits in ' + repo, false)('name', name)
+  }
 
   // The owner's own words. Long numbers match however they are written.
-  const spots = [['text', page.text], ['page title', page.title], ['page description', description], ['page source', page.source]]
+  const spots = [['text', page.text], ['page title', page.title], ['page description', description], ['page source', page.source],
+    ...people.map(({name, email, repo}) => ['commits in ' + repo, name + ' ' + email])]
   for (const word of privates) {
     const number = digits(word).length >= 7 && !/\p{L}/u.test(word)
     const tidy = value => number ? value.replace(/(\d)[ ().\-/]+(?=\d)/g, '$1') : squash(plain(value))
