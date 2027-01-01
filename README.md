@@ -129,6 +129,6 @@ Other projects called agent-footprint measure what coding agents leave on your c
 
 ## Development
 
-`npm test` runs offline. `npm run test:live` reads four real pages, including Octocat, GitHub's demo account. Both pass on macOS with Node.js 22 and 24, and the offline tests pass on Linux. Windows is untested.
+`npm test` runs offline. `npm run test:live` reads four real pages, including Octocat, GitHub's demo account. Both pass on macOS with Node.js 22 and 24, and the offline tests also pass on Linux and Windows.
 
 The [GitHub release](https://github.com/deepsearchapp/agent-footprint/releases/tag/v1.0.0) has a tarball for local installs. Run `npm install --offline --ignore-scripts ./deepsearchapp-agent-footprint-1.0.0.tgz` in your project, then `npx --no-install agent-footprint demo`. The project isn't on npm.

@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const cli = (...args) => spawnSync(process.execPath, ['src/cli.js', ...args], {encoding: 'utf8'})
+const utf16 = text => Buffer.from('\uFEFF' + text.replaceAll('\n', '\r\n'), 'utf16le')
+const powershell = command => spawnSync('powershell.exe', ['-NoProfile', '-Command',
+  '[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437); node src/cli.js ' + command + '; exit $LASTEXITCODE'], {encoding: 'utf8'})
 function workspace(t) {
   const dir = mkdtempSync(join(tmpdir(), 'agent-footprint-'))
   t.after(() => rmSync(dir, {recursive: true}))
@@ -52,6 +55,26 @@ test('exit codes separate a finished check, something to review and an error', t
   assert.equal(cli('compare', file('old.json'), file('new.json')).status, 0)
   assert.equal(cli('compare', file('old.json'), file('new.json'), '--fail-on-new').status, 1)
   assert.equal(cli('compare', file('new.json'), file('old.json'), '--fail-on-new').status, 0)
+})
+
+test('files saved as UTF-16 or with a byte order mark are read', t => {
+  const file = workspace(t)
+  const report = cli('demo', '--json').stdout
+  writeFileSync(file('plain.json'), report)
+  for (const bytes of [utf16(report), Buffer.from('\uFEFF' + report)]) {
+    writeFileSync(file('saved.json'), bytes)
+    assert.match(cli('compare', file('saved.json'), file('plain.json')).stdout, /0 new findings · 0 gone · 0 unknown/)
+  }
+  writeFileSync(file('saved.json'), utf16(report.slice(0, 200)))
+  assert.match(cli('compare', file('saved.json'), file('plain.json')).stderr, /saved\.json is not valid JSON/)
+})
+
+test('a report saved in Windows PowerShell keeps its text', {skip: process.platform !== 'win32'}, t => {
+  const path = workspace(t)('saved.json')
+  const {status, stderr} = powershell("demo --json > '" + path + "'")
+  assert.equal(status, 0, stderr)
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf16le').slice(1)).findings, JSON.parse(cli('demo', '--json').stdout).findings)
+  assert.match(cli('compare', path, path).stdout, /0 new findings · 0 gone · 0 unknown/)
 })
 
 test('mistyped commands and options are refused', () => {

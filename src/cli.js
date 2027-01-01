@@ -23,18 +23,23 @@ numbers, street addresses, birthdays and your private words are always masked.
 Exit 0 finished · 1 something to review or new (--fail-on-…) · 2 error`
 
 function load(path) {
-  let text
+  let bytes
   try {
     const stat = statSync(path)
     check(stat.isFile() && stat.size <= 16 * 1024 * 1024)
-    text = readFileSync(path, 'utf8')
+    bytes = readFileSync(path)
   } catch { throw new Error('Could not read ' + path + ' (JSON files up to 16 MiB)') }
-  try { return JSON.parse(text) } catch { throw new Error(path + ' is not valid JSON') }
+  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : 'utf-8'
+  try { return JSON.parse(new TextDecoder(encoding).decode(bytes)) } catch { throw new Error(path + ' is not valid JSON') }
 }
 
 const example = fileURLToPath(new URL('../examples/list.json', import.meta.url))
 const printable = text => stripVTControlCharacters(text).replace(/[\p{Cc}\p{Cf}]/gu, c => c === '\n' ? c : '�')
-const json = data => console.log(JSON.stringify(data, null, 2))
+const json = data => {
+  const text = JSON.stringify(data, null, 2)
+  console.log(process.platform !== 'win32' || process.stdout.isTTY ? text :
+    text.replace(/[^\0-\x7f]/g, c => '\\u' + c.charCodeAt().toString(16).padStart(4, '0')))
+}
 const options = {demo: ['json'], init: ['mine'], check: ['json', 'fail-on-review'], compare: ['json', 'fail-on-new']}
 
 async function main(argv) {
