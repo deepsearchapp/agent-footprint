@@ -62,9 +62,12 @@ async function download(url) {
 async function commits(user) {
   const api = async path => {
     const response = await get('https://api.github.com/' + path, 'application/vnd.github+json')
-    if (response.status === 409) return [] // An empty repository
-    check(response.status === 200, 'GitHub answered with HTTP ' + response.status +
-      ([403, 429].includes(response.status) ? '. It allows 60 requests an hour' : ''))
+    const {status} = response
+    if (status === 409) return [] // An empty repository
+    // A cloud session can limit GitHub to its own repositories and says so here.
+    const refusal = status === 403 && (await response.json().catch(() => ({})))?.message
+    const hint = refusal && !/rate limit/i.test(refusal) ? refusal : 'It allows 60 requests an hour'
+    check(status === 200, 'GitHub answered with HTTP ' + status + ([403, 429].includes(status) ? '. ' + hint : ''))
     const data = JSON.parse(await body(response))
     check(Array.isArray(data))
     return data
