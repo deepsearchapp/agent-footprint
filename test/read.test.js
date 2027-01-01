@@ -70,12 +70,12 @@ test('a saved page is read without the network', async t => {
 
 test('commits are read only on request, and a refusal is reported', async t => {
   const asked = []
-  let status = 200
+  let status = 200, message
   const commit = email => ({commit: {author: {email}}})
   t.mock.method(globalThis, 'fetch', async url => {
     asked.push(url)
     if (url.startsWith('https://github.com/')) return new Response(words, {headers: html})
-    if (status !== 200) return new Response('{}', {status})
+    if (status !== 200) return Response.json({message}, {status})
     if (url.includes('/users/')) return Response.json([{name: 'fork', fork: true}, {name: 'bread'}, {name: 'new'}])
     return url.includes('/new/') ? new Response('{}', {status: 409}) : Response.json([commit('Home@mail.example'), commit('home@mail.example'), {commit: null}])
   })
@@ -89,6 +89,10 @@ test('commits are read only on request, and a refusal is reported', async t => {
   const refused = await read({url, commits: true}, '.')
   assert.equal(refused.status, 'partly read')
   assert.match(refused.reason, /Commits weren’t read.*60 requests/)
+  message = 'API rate limit exceeded for 192.0.2.1.'
+  assert.match((await read({url, commits: true}, '.')).reason, /60 requests/)
+  message = 'GitHub access to you/bread is not enabled for this session.'
+  assert.match((await read({url, commits: true}, '.')).reason, /HTTP 403\. GitHub access to you\/bread is not enabled for this session/)
 })
 
 test('every identity in the commits is read, and yours are told apart', async t => {

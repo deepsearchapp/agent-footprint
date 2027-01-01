@@ -127,3 +127,12 @@ test('the proxy from the environment is used, and a blocked site is named', {ski
   assert.equal(code, 0)
   assert.match(stdout, /Not read\. Could not connect: .*403/)
 })
+
+const blocked = 'data:text/javascript,globalThis.fetch=async()=>new Response("",{status:403,headers:{"x-deny-reason":"host_not_allowed"}})'
+test('a proxy that answers in place of the site is recognized', t => {
+  const list = workspace(t)('me.json')
+  cli('init', list, 'https://you.example/', '--mine')
+  const {status, stdout} = spawnSync(process.execPath, ['--import', blocked, 'src/cli.js', 'check', list], {encoding: 'utf8'})
+  assert.equal(status, 0)
+  assert.match(stdout, /Not read\. Could not connect: a proxy blocked the request/)
+})
