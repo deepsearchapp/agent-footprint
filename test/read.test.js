@@ -8,7 +8,10 @@ import { read } from '../src/read.js'
 
 const words = '<p>you bake bread and write about it on this page, which has enough ordinary words to count as a real one.</p>'
 const html = {'content-type': 'text/html; charset=utf-8'}
+const other = words.replace('you ', 'they ')
 const routes = {
+  '/@app': [200, html, '<title>@app</title><noscript><p>Please enable JavaScript to see what app posts.</p>' + words + '</noscript><div id="root"></div>'],
+  '/@frame': [200, html, '<meta property="og:title" content="@frame">' + other], '/@long': [200, html, other.repeat(10)], '/users/5474073': [200, html, other],
   '/you': [200, html, words], '/moved': [301, {location: '/you'}], '/loop': [302, {location: '/loop'}],
   '/away': [302, {location: 'https://other.example/you'}], '/file': [302, {location: 'file:///etc/passwd'}],
   '/private': [302, {location: '/accounts/login/?next=/private'}],
@@ -51,6 +54,18 @@ test('pages', async t => {
     assert.match((await get('/empty')).reason, /almost no text/)
     assert.match((await get('/walled')).reason, /never mentions “walled”/)
     assert.equal((await get('/empty')).status, 'partly read')
+  })
+  await t.test('a notice for browsers without scripts is not the page, but is still searched', async () => {
+    const page = await get('/@app')
+    assert.deepEqual([page.status, page.reason.slice(0, 42)], ['partly read', 'It has almost no text until scripts run. S'])
+    assert.match(page.text, /enable JavaScript/)
+  })
+  await t.test('a few words around an empty profile are not the profile', async () => {
+    assert.match((await get('/@frame')).reason, /almost no text until scripts run/)
+  })
+  await t.test('a page with enough text is read even if it never shows the username or number in its address', async () => {
+    assert.equal((await get('/@long')).status, 'read')
+    assert.equal((await get('/users/5474073')).status, 'read')
   })
   await t.test('older text encodings are read', async () => assert.match((await get('/latin')).text, /café/))
 })
