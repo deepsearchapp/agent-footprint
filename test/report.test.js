@@ -49,8 +49,8 @@ test('a Gravatar finding says which picture comes from which email', () => {
   const pages = [['<p>me@mail.example shop@mail.example', {}], [`<img src="https://secure.gravatar.com/avatar/${hash}?s=80">`, {}]]
   const said = ([first, second]) => report({'real.example/mara': first, 'apart.example/crumbs': second}).findings.find(({by}) => by === 'picture').value
   pages[1][1].apart = true
-  assert.equal(said(pages), 'the Gravatar picture on apart.example/crumbs is made from m•••@mail.example on real.example/mara')
-  assert.equal(said(pages.reverse()), 'the Gravatar picture on real.example/mara is made from m•••@mail.example on apart.example/crumbs')
+  assert.equal(said(pages), 'the Gravatar on apart.example/crumbs is made from m•••@mail.example on real.example/mara')
+  assert.equal(said(pages.reverse()), 'the Gravatar on real.example/mara is made from m•••@mail.example on apart.example/crumbs')
 })
 
 test('a full name ties two pages in scripts without spaces, too', () => {

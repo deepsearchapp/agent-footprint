@@ -88,7 +88,7 @@ function tie(a, b) {
     const pictures = gravatars(from)
     const source = to.facts.find(({kind, key, other}) => kind === 'email' && !other && personal(key) && fingerprints(key).some(hash => pictures.has(hash)))
     if (source) add('picture', 'a Gravatar picture made from the same email', 'page source', false,
-      'the Gravatar picture on ' + from.name + ' is made from ' + mask('email', source.key) + ' on ' + to.name)
+      'the Gravatar on ' + from.name + ' is made from ' + mask('email', source.key) + ' on ' + to.name)
   }
   if (elsewhere) {
     const [ids, others] = [trackers(a), trackers(b)]
