@@ -82,4 +82,7 @@ main(argv).catch(error => {
   if (['demo', 'check', 'compare'].includes(argv[0]) && argv.includes('--json')) json({version: 1, error: error.message})
   else console.error(printable('agent-footprint: ' + error.message))
   process.exitCode = 2
+}).finally(() => {
+  // A proxy can keep the connection of a request that timed out for minutes, and Node.js would wait for that.
+  process.stdout.write('', () => process.exit())
 })
