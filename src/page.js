@@ -1,14 +1,32 @@
 // Turns HTML into what the checks need: the text a visitor sees, the links, and the data behind the page.
-const named = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', commat: '@', period: '.', middot: '·', bull: '•',
-  ndash: '–', mdash: '—', rsquo: '’', lsquo: '‘', hellip: '…', copy: '©'}
+const named = new Map(Object.entries({amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', commat: '@', period: '.', middot: '·', bull: '•',
+  ndash: '–', mdash: '—', rsquo: '’', lsquo: '‘', hellip: '…', copy: '©', ensp: ' ', emsp: ' ', thinsp: ' ', shy: '',
+  lowbar: '_', plus: '+', sol: '/', colon: ':', lpar: '(', rpar: ')', hyphen: '-', dash: '-', minus: '-',
+  szlig: 'ß', aelig: 'æ', AElig: 'Æ', oelig: 'œ', OElig: 'Œ', oslash: 'ø', Oslash: 'Ø', lstrok: 'ł', Lstrok: 'Ł', dstrok: 'đ', Dstrok: 'Đ',
+  inodot: 'ı', imath: 'ı', eth: 'ð', ETH: 'Ð', thorn: 'þ', THORN: 'Þ', sdot: '·'}))
+// &eacute; is an e with an acute accent, and so on for every other letter.
+const accents = new Map(Object.entries({acute: '\u0301', grave: '\u0300', circ: '\u0302', uml: '\u0308', tilde: '\u0303', ring: '\u030a', cedil: '\u0327',
+  caron: '\u030c', ogon: '\u0328', breve: '\u0306', dblac: '\u030b', macr: '\u0304', dot: '\u0307'}))
 
 export const decode = text => text.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]{2,8}));/gi, (all, dec, hex, name) => {
-  if (name) return named[name.toLowerCase()] ?? all
+  if (name) {
+    const accent = accents.get(name.slice(1))
+    return named.get(name) ?? (accent ? (name[0] + accent).normalize('NFC') : named.get(name.toLowerCase()) ?? all)
+  }
   const code = dec ? Number(dec) : parseInt(hex, 16)
   return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ' '
 })
-export const squash = text => text.replace(/\s+/g, ' ').trim()
+// Soft hyphens, zero-width spaces and direction marks can sit in the middle of a word, and nobody sees them.
+export const squash = text => text.replace(/[\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim()
 
+// Cloudflare swaps an address for a code that a script turns back, so visitors still see it.
+function uncover(code) {
+  const [key, ...bytes] = Buffer.from(code, 'hex')
+  return Buffer.from(bytes.map(byte => byte ^ key)).toString()
+}
+
+// Marks the edge of an inline element. Two of them can stand far apart on screen without a space in the code.
+export const edge = '\u0001'
 const empty = new Set('area base br col embed hr img input link meta source track wbr'.split(' '))
 const inline = new Set('a abbr b bdi bdo cite code data em font i kbd label mark q s small span strong sub sup time u var wbr'.split(' '))
 const facts = new Set(['name', 'worksFor', 'homeLocation', 'address', 'streetAddress', 'telephone', 'email', 'birthDate'])
@@ -26,7 +44,7 @@ function readTag(html, at) {
 }
 
 export function parse(html, base) {
-  const page = {text: '', title: '', meta: {}, links: [], props: [], data: [], source: ''}
+  const page = {text: '', pieces: '', title: '', meta: {}, links: [], props: [], data: [], source: ''}
   const open = [] // Elements with an itemprop or itemscope, and the svg and template elements to skip
   let text = '', at = 0
   const say = part => {
@@ -55,6 +73,7 @@ export function parse(html, base) {
     const {attrs, end} = readTag(html, start.lastIndex)
     at = end
     if (!inline.has(tag)) say('\n')
+    else if (tag !== 'wbr') text += edge
     if (found[1]) {
       for (const item of open) if (item.tag === tag) item.depth--
       for (let i = open.length - 1; i >= 0; i--) {
@@ -78,13 +97,20 @@ export function parse(html, base) {
       }
       continue
     }
+    if (attrs['data-cfemail']) {
+      say(uncover(attrs['data-cfemail']))
+      const stand = /\s*\[email[^\]<]{1,9}protected\]/iy
+      stand.lastIndex = at
+      if (stand.test(html)) at = stand.lastIndex
+    }
     if (tag === 'meta' && attrs.content !== undefined) {
       const name = (attrs.name ?? attrs.property ?? '').toLowerCase()
       if (name) page.meta[name] ??= squash(attrs.content)
     }
     if (tag === 'base' && attrs.href) try { base = new URL(attrs.href, base).href } catch { /* Keep the page address */ }
     if ((tag === 'a' || tag === 'area' || tag === 'link' && /\bme\b/i.test(attrs.rel ?? '')) && attrs.href) {
-      try { page.links.push({url: new URL(attrs.href.trim(), base).href, seen: tag !== 'link'}) } catch { /* Not an address */ }
+      const code = /\/cdn-cgi\/l\/email-protection#([\da-f]+)$/i.exec(attrs.href.trim())?.[1]
+      try { page.links.push({url: code ? 'mailto:' + uncover(code) : new URL(attrs.href.trim(), base).href, seen: tag !== 'link'}) } catch { /* Not an address */ }
     }
 
     // Names inside a product, a review or a code project aren't the owner's.
@@ -99,7 +125,9 @@ export function parse(html, base) {
         person: /\/(Person|ProfilePage|PostalAddress)$/i.test(attrs.itemtype ?? '')})
     }
   }
-  page.text = text.split('\n').map(squash).filter(Boolean).join('\n')
+  const lines = value => value.split('\n').map(squash).filter(Boolean).join('\n')
+  page.text = lines(text.replaceAll(edge, ''))
+  page.pieces = lines(text.replace(/[^\S\n]+/g, ' ').replace(/[ \n]?\u0001[ \n\u0001]*/g, space => space.includes('\n') ? '\n' : space.includes(' ') ? ' ' : edge))
   // Page data often writes @ and / as \u0040 and \/.
   page.source = decode(html.replace(/\\u00([0-7][\da-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))).replaceAll('\\/', '/'))
   return page

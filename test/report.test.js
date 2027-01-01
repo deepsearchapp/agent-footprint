@@ -31,6 +31,12 @@ test('each way to connect two pages is found', () => {
   assert.deepEqual(ties('', '', ['a.example/marafinch', 'b.example/@MaraFinch']), [['username', false, true]])
 })
 
+test('one phone number ties two pages with and without its country code', () => {
+  assert.deepEqual(ties('<p>+44 20 7946 0958', '<p>Tel. 020 7946 0958'), [['phone', false, true]])
+  assert.deepEqual(ties('<a href="tel:02079460958">Call</a>', '<p>+44 (0)20 7946 0958'), [['phone', false, true]])
+  assert.deepEqual(ties('<p>+44 20 7946 0958', '<p>Tel. 0161 946 0958'), [])
+})
+
 test('a Gravatar made from an email on another page ties the two', () => {
   for (const type of ['md5', 'sha256']) {
     const hash = createHash(type).update('me@mail.example').digest('hex')
