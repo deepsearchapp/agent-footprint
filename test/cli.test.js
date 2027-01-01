@@ -1,9 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 
 const cli = (...args) => spawnSync(process.execPath, ['src/cli.js', ...args], {encoding: 'utf8'})
 const utf16 = text => Buffer.from('\uFEFF' + text.replaceAll('\n', '\r\n'), 'utf16le')
@@ -104,4 +106,24 @@ test('the versions agree', () => {
   const {version} = JSON.parse(readFileSync('package.json', 'utf8'))
   assert.equal(cli('--version').stdout.trim(), version)
   for (const path of ['README.md', 'src/read.js', 'src/cli.js']) assert.ok(readFileSync(path, 'utf8').includes(version), path)
+})
+
+const needsProxySupport = !process.allowedNodeEnvironmentFlags.has('--use-env-proxy') && 'needs Node.js 22.21'
+test('the proxy from the environment is used, and a blocked site is named', {skip: needsProxySupport}, async t => {
+  const list = workspace(t)('me.json')
+  cli('init', list, 'https://you.example/', '--mine')
+  const asked = []
+  const proxy = createServer().on('connect', (request, socket) => {
+    asked.push(request.url)
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+  })
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve))
+  const address = '127.0.0.1:' + proxy.address().port
+  const env = {...process.env, https_proxy: address, HTTPS_PROXY: address, no_proxy: '', NO_PROXY: '', NODE_USE_ENV_PROXY: ''}
+  const run = promisify(execFile)(process.execPath, ['src/cli.js', 'check', list], {env})
+  const {code = 0, stdout} = await run.catch(error => error)
+  proxy.close()
+  assert.deepEqual(asked, ['you.example:443'])
+  assert.equal(code, 0)
+  assert.match(stdout, /Not read\. Could not connect: .*403/)
 })

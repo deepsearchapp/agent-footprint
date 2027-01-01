@@ -11,7 +11,10 @@ async function get(url, accept) {
   try {
     return await fetch(url, {headers: {...headers, accept}, redirect: 'manual', signal: AbortSignal.timeout(20_000)})
   } catch (error) {
-    throw new Error(error.name === 'TimeoutError' ? 'No answer after 20 seconds' : 'Could not connect')
+    if (error.name === 'TimeoutError') throw new Error('No answer after 20 seconds')
+    // Node.js only says "fetch failed". The reason is behind it, such as a proxy that blocks the site.
+    while (error.cause) error = error.cause
+    throw new Error('Could not connect: ' + (error.message || error.code))
   }
 }
 

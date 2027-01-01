@@ -108,7 +108,7 @@ node src/cli.js compare before.json after.json
 
 ## Your data
 
-The tool requests the pages in your list, signed out, and nothing else. It doesn't search for other accounts or follow links, and a redirect to another site is reported instead of followed. With `commits` it also asks GitHub's public API, up to 11 times for each profile.
+The tool requests the pages in your list, signed out, and nothing else. It doesn't search for other accounts or follow links, and a redirect to another site is reported instead of followed. With `commits` it also asks GitHub's public API, up to 11 times for each profile. Requests go through the proxy in `HTTPS_PROXY` if there is one. If a cloud session limits network access, allow the sites in your list there first.
 
 Reports mask emails, phone numbers, street addresses, birthdays and your private words, so your agent doesn't have to see them. **Names, employers, places and page addresses are shown.** Nothing is uploaded.
 

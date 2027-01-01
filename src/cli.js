@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './proxy.js'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
