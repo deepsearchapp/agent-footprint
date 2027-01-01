@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto'
+import { unspaced } from './find.js'
 
 export function check(ok, message = 'Invalid data') { if (!ok) throw new Error(message) }
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+// Many Chinese, Japanese and Korean names and places have two characters.
 const words = value => value === undefined || Array.isArray(value) && value.length <= 50 &&
-  value.every(word => typeof word === 'string' && word.trim().length >= 3 && word.length <= 200)
+  value.every(word => typeof word === 'string' && word.trim().length >= (unspaced.test(word) ? 2 : 3) && word.length <= 200)
 const accepts = ['email', 'phone', 'address', 'birthday']
 
 // A few sites keep the account in the query, like news.ycombinator.com/user?id=you.

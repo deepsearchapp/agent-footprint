@@ -2,10 +2,10 @@ const day = text => text.slice(0, 16).replace('T', ' ') + ' UTC'
 const many = (count, one, more = one + 's') => count + ' ' + (count === 1 ? one : more)
 const nouns = {email: 'Email', phone: 'Phone number', address: 'Street address', birthday: 'Birthday', private: 'Private word'}
 const ties = {link: 'Link', name: 'Same name', username: 'Same username', email: 'Same email', phone: 'Same phone number',
-  picture: 'Same picture', tracker: 'Same tracking ID'}
+  picture: 'Picture', tracker: 'Same tracking ID'}
 
 function line({kind, by, value, where, hidden, pages}) {
-  const what = kind === 'tie' ? (by === 'link' ? 'Link: ' : ties[by] + ' as ' + pages[1] + ': ') + value : nouns[kind] + ': ' + value
+  const what = kind === 'tie' ? ties[by] + (['link', 'picture'].includes(by) ? ': ' : ' as ' + pages[1] + ': ') + value : nouns[kind] + ': ' + value
   return '  ✗ ' + what + '\n      ' + (hidden ? 'not visible on the page, found in the ' : 'in the ') +
     where.replace(/^link$/, by === 'link' ? 'page’s links' : 'page’s contact links')
 }

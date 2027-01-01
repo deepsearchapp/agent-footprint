@@ -44,6 +44,23 @@ test('a Gravatar made from an email on another page ties the two', () => {
   }
 })
 
+test('a Gravatar finding says which picture comes from which email', () => {
+  const hash = createHash('sha256').update('me@mail.example').digest('hex')
+  const pages = [['<p>me@mail.example shop@mail.example', {}], [`<img src="https://secure.gravatar.com/avatar/${hash}?s=80">`, {}]]
+  const said = ([first, second]) => report({'real.example/mara': first, 'apart.example/crumbs': second}).findings.find(({by}) => by === 'picture').value
+  pages[1][1].apart = true
+  assert.equal(said(pages), 'the Gravatar on apart.example/crumbs is made from m•••@mail.example on real.example/mara')
+  assert.equal(said(pages.reverse()), 'the Gravatar on real.example/mara is made from m•••@mail.example on apart.example/crumbs')
+})
+
+test('a full name ties two pages in scripts without spaces, too', () => {
+  const named = (name, text) => ties(`<b itemprop="name">${name}</b>`, '<p>' + text)
+  for (const [name, text] of [['田中太郎', '私は田中太郎です'], ['王小明', '我叫王小明，住在杭州'], ['김철수', '저는 김철수입니다'], ['山田 花子', '山田花子のブログ。山田 花子']]) {
+    assert.deepEqual(named(name, text), [['name', false, true]], name)
+  }
+  assert.deepEqual([named('수지', '수지입니다'), named('김철수', '저는 김철순입니다')], [[], []])
+})
+
 test('coincidences are not ties', () => {
   assert.deepEqual(ties('<b itemprop="name">Mara</b>', '<p>Mara went home'), [], 'one word is not a full name')
   assert.deepEqual(ties('<b itemprop="name">Mara Finch</b>', '<p>Tamara Finchley'), [])
@@ -98,6 +115,7 @@ test('jobs and places are compared across pages, except the ones kept apart', ()
   assert.deepEqual(clash({'a.example': [at('@TernBakery', 'Porto'), {}], 'b.example': [at('Ternbakery', 'Porto, Portugal'), {}]}), [])
   assert.deepEqual(clash({'a.example': [at('Tern', 'Porto'), {}], 'b.example': [at('Mill', 'Lisbon'), {}]}), ['employer', 'location'])
   assert.deepEqual(clash({'a.example': [at('Tern', 'Porto'), {}], 'b.example': [at('Mill', 'Lisbon'), {apart: true}]}), [])
+  assert.deepEqual(clash({'a.example': [at('O’Neill', '東京'), {}], 'b.example': [at("O'Neill Ltd", '東京都渋谷区'), {}]}), [])
 })
 
 test('no report contains the details it found', () => {
@@ -109,6 +127,12 @@ test('no report contains the details it found', () => {
   const outputs = [JSON.stringify(first), render(first), JSON.stringify(compare(empty, first)), renderChanges(compare(empty, first))]
   for (const output of outputs) for (const secret of secrets) assert.ok(!output.toLowerCase().includes(secret.toLowerCase()), secret + ' in ' + output)
   assert.deepEqual([mask('phone', '12025550142'), mask('email', 'me@x.example'), mask('private', '202 555 0142')], ['••••42', 'm•••@x.example', '••••42'])
+})
+
+test('a private word is masked in every spelling', () => {
+  const {findings} = report({'a.example': ['<b itemprop="name">Mara O’Brien</b><i itemprop="homeLocation">KADIKÖY</i>', {}]}, {private: ["O'Brien", 'Kadıköy']})
+  assert.deepEqual(findings.map(({kind, value}) => [kind, value]),
+    [['name', 'M••• O•••’B•••'], ['location', 'K•••'], ['private', 'O•••\'B•••'], ['private', 'K•••']])
 })
 
 test('accepted details stay in the report without asking for a review', () => {
@@ -162,6 +186,8 @@ test('lists need your confirmation and only hold web pages', () => {
   refuse({profiles: [{url: 'https://github.com/you/repo/tree', commits: true}]}, /GitHub profile/)
   refuse({profiles: [{url: 'https://github.com/you/repo', commits: true}]}, /GitHub profile/)
   assert.ok(validate({...list, profiles: [{url: 'https://github.com/me', commits: true}]}), 'a name can have two letters')
+  assert.ok(validate({...list, private: ['東京', '王伟', '서울']}), 'many names have two characters')
+  refuse({private: ['東']}, /private/)
 })
 
 test('accounts that only differ in the query are different pages', () => {

@@ -76,11 +76,11 @@ node src/cli.js init me.json https://github.com/you https://you.example --mine
 
 | | |
 | --- | --- |
-| **private** | Words that shouldn't be on any of your pages, or on one page. An old street, a school, a phone number. A phone number is found with or without its country code. |
+| **private** | Words that shouldn't be on any of your pages, or on one page. An old street, a school, a phone number. Capitals, accents and punctuation don't matter, and a phone number is found with or without its country code. If a word changes in your language, as Kraków does in "w Krakowie", list each form. |
 | **accept** | Details you show on purpose: `email`, `phone`, `address` or `birthday`. |
 | **apart** | A page that shouldn't be connected to the others. |
 | **commits** | For a GitHub profile. Reads the latest 100 commits in each of your five most recently updated repositories, and your own latest 100 where other people commit more. Finds your name and email there, and commits made under a name, email or username from your other pages. |
-| **file** | A saved copy to read instead of the live page. |
+| **file** | A saved copy to read instead of the live page. The path is relative to the list. |
 
 **3. Check.**
 

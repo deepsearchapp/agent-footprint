@@ -3,6 +3,22 @@ import { edge, squash } from './page.js'
 import { digits, phones, same } from './phone.js'
 
 const plain = text => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+// In these scripts a name can stand inside a longer run of letters, and marks are part of a letter: か is not が.
+export const unspaced = /[\p{scx=Hani}\p{scx=Hira}\p{scx=Kana}\p{scx=Hang}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}]/u
+// "In", "and" and "the" are written onto the next word in Hebrew and Arabic.
+const prefix = /(?:^| )(?:[והבלכמש]{1,3}|[وفبكل]{1,2})$/
+// Letters and digits only, as if in capitals: O’Brien is O'Brien, Kadıköy is KADIKÖY and Straße is STRASSE.
+export const words = text => squash(text).normalize('NFKD').replace(/\p{M}/gu, mark => unspaced.test(mark) ? mark : '').normalize('NFC')
+  .toUpperCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
+// Whether some words() have others in them, and not only as part of a longer word.
+export function says(text, wanted) {
+  const parted = (a, b) => [a, b].some(letter => !letter || letter === ' ' || unspaced.test(letter))
+  for (let at = wanted ? text.indexOf(wanted) : -1; at >= 0; at = text.indexOf(wanted, at + 1)) {
+    if (!parted(wanted.at(-1), text[at + wanted.length])) continue
+    if (parted(text[at - 1], wanted[0]) || prefix.test(text.slice(Math.max(0, at - 4), at))) return true
+  }
+  return false
+}
 const list = value => value === undefined || value === null ? [] : Array.isArray(value) ? value : [value]
 
 const months = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?'
@@ -83,8 +99,13 @@ export function find(page, privates) {
     put('phone', key, key, where, seen)
     if (alike.length < 50) numbers.set(key.slice(-7), [...alike, found.get('phone\0' + key)])
   }
+  let shown
   const add = (where, seen, other) => (kind, raw) => {
     const value = squash(String(raw)).slice(0, 200)
+    // The data behind a page often repeats what the page shows. The start of a place is its most exact part.
+    if (!seen && !['email', 'phone'].includes(kind) && says(shown ??= words(page.text), words(kind === 'location' ? value.split(',')[0] : value))) {
+      return text(kind, raw)
+    }
     if (kind === 'email') {
       const key = mail(value.replace(/^mailto:/i, ''))
       if (key.match(email)?.[0] === key && !notMail.test(key) && key !== account) put(kind, key, key, where, seen, other)
@@ -135,21 +156,15 @@ export function find(page, privates) {
 
   // The owner's own words. Long numbers match however they are written.
   const spots = [['text', page.text], ['page title', page.title], ['page description', description], ['page source', page.source],
-    ...people.map(({name, email, repo}) => ['commits in ' + repo, name + ' ' + email])]
+    ...people.map(({name, email, repo}) => ['commits in ' + repo, name + ' ' + email])].map(([where, text]) => ({where, text}))
   for (const word of privates) {
     const number = digits(word).length >= 7 && !/\p{L}/u.test(word)
-    const tidy = value => number ? value.replace(/(\d)[ ()./\u2010-\u2015-]+(?=\d)/g, '$1') : squash(plain(value))
-    const wanted = number ? digits(word) : squash(plain(word))
-    const inside = value => {
-      for (let at = value.indexOf(wanted); at >= 0; at = value.indexOf(wanted, at + 1)) {
-        if (!/[\p{L}\d]/u.test((value[at - 1] ?? ' ')) && !/[\p{L}\d]/u.test(value[at + wanted.length] ?? ' ')) return true
-      }
-      return false
-    }
-    const spot = spots.find(([, value]) => inside(tidy(value)))
-    const phone = number && !spot && numbers.get(wanted.slice(-7))?.find(fact => same(fact.key, wanted))
-    if (spot) put('private', wanted, word, spot[0], spot[0] === 'text')
-    else if (phone) put('private', wanted, word, phone.where, phone.seen)
+    const key = number ? digits(word) : squash(plain(word))
+    const spot = spots.find(spot => number ? says(spot.numbers ??= words(spot.text.replace(/(\d)[ ()./\u2010-\u2015-]+(?=\d)/g, '$1')), key)
+      : words(word) ? says(spot.words ??= words(spot.text), words(word)) : spot.text.includes(word))
+    const phone = number && !spot && numbers.get(key.slice(-7))?.find(fact => same(fact.key, key))
+    if (spot) put('private', key, word, spot.where, spot.where === 'text')
+    else if (phone) put('private', key, word, phone.where, phone.seen)
   }
   return [...found.values()]
 }
