@@ -9,7 +9,7 @@ import { check, create } from './list.js'
 import { render, renderChanges } from './render.js'
 import { audit, compare } from './report.js'
 
-const help = `Agent Footprint 1.1.2 · What do your own public pages give away?
+const help = `Agent Footprint 1.1.3 · What do your own public pages give away?
 
   agent-footprint demo [--json]
   agent-footprint init LIST.json URL... --mine
@@ -49,7 +49,7 @@ async function main(argv) {
   const {values, positionals: [action, ...files]} = parseArgs({args: argv, allowPositionals: true, options: {
     json: boolean, mine: boolean, 'fail-on-review': boolean, 'fail-on-new': boolean, help: {type: 'boolean', short: 'h'}, version: boolean
   }})
-  if (values.version) return console.log('1.1.2')
+  if (values.version) return console.log('1.1.3')
   if (values.help || !argv.length) return console.log(help)
   const counts = {demo: files.length === 0, init: files.length >= 2, check: files.length === 1, compare: files.length === 2}
   check(Object.hasOwn(options, action ?? '') && counts[action] && Object.keys(values).every(option => options[action].includes(option)),
