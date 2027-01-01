@@ -5,7 +5,7 @@ import { parse } from './page.js'
 
 const limit = 10 * 1024 * 1024
 const headers = {'user-agent': 'agent-footprint/1.1.2 (+https://github.com/deepsearchapp/agent-footprint)'}
-const save = 'Save it from a private window and add "file"'
+const save = 'Save the complete page from a private window and add "file"'
 
 async function get(url, accept) {
   try {
@@ -114,10 +114,13 @@ export async function read(profile, folder) {
   } catch (error) {
     return {...page, status: 'not read', reason: error.message}
   }
-  const user = handle(profile.url)
-  const shown = [page.text, page.title, ...Object.values(page.meta)].join('\n').toLowerCase()
-  if (page.text.length < 100) Object.assign(page, {status: 'partly read', reason: 'It has almost no text until scripts run. ' + save})
-  else if (user && !shown.includes(user)) {
+  // Nobody writes a number like the one in /users/5474073 on their page.
+  const user = /\p{L}/u.test(handle(profile.url) ?? '') ? handle(profile.url) : undefined
+  const names = (...texts) => !user || texts.join('\n').toLowerCase().includes(user)
+  const size = page.shown.length, named = names(page.text, page.title, ...Object.values(page.meta))
+  if (size < 100 || size < 300 && named && !names(page.shown)) {
+    Object.assign(page, {status: 'partly read', reason: 'It has almost no text until scripts run. ' + save})
+  } else if (size < 1000 && !named) {
     Object.assign(page, {status: 'partly read', reason: 'It never mentions “' + user + '”, so it may be a sign-in page. ' + save})
   }
   if (profile.commits) {

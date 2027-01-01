@@ -45,6 +45,17 @@ test('init writes a private file once', t => {
   assert.equal(readFileSync(path, 'utf8'), before)
 })
 
+test('init says if a commit could include the list', t => {
+  const file = workspace(t)
+  const git = (...args) => spawnSync('git', ['-C', file('.'), ...args], {encoding: 'utf8'})
+  const wrote = name => cli('init', file(name), 'https://a.example', '--mine').stdout
+  assert.doesNotMatch(wrote('outside.json'), /Git/)
+  assert.equal(git('init', '-q').status, 0)
+  assert.match(wrote('open.json'), /Git doesn’t ignore it here/)
+  writeFileSync(file('.gitignore'), '*.json')
+  assert.doesNotMatch(wrote('ignored.json'), /Git/)
+})
+
 test('exit codes separate a finished check, something to review and an error', t => {
   const file = workspace(t)
   assert.equal(cli('check', 'examples/list.json').status, 0)

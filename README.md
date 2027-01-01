@@ -4,7 +4,7 @@
 
 An agent can read all your public pages in a minute and put them side by side. So can anyone else. **Do you know what they show together?**
 
-Agent Footprint checks the pages you list as your own. It finds contact details you forgot about, including ones that never appear on screen, and old facts that no longer agree. If you have an account you keep separate, it looks for whatever connects it to the others.
+Agent Footprint checks the pages you list as your own. It finds contact details you forgot about, including ones that never appear on screen, and an employer or place that no longer matches your other pages. If you have an account you keep separate, it looks for whatever connects it to the others.
 
 [DeepSearch](https://deepsearch.app) · MIT · Node.js 22+ · No keys or dependencies · [Agent instructions](SKILL.md)
 
@@ -47,6 +47,8 @@ Also public
   links      marafinch.example ↔ social.example/@marafinch
 ```
 
+To give it to your agent as a skill, run `npx skills add deepsearchapp/agent-footprint` in your project.
+
 ## Check your own pages
 
 **1. List them.** `--mine` confirms that every page is yours.
@@ -86,7 +88,7 @@ node src/cli.js init me.json https://github.com/you https://you.example --mine
 node src/cli.js check me.json
 ```
 
-Some sites turn scripts away or show them a sign-in page. The report says so, and **a page it couldn't read never counts as clean.** Open that page in a private window, save it as HTML and add it as `file`.
+Some sites turn the tool away, show it a sign-in page or load everything with JavaScript, which it doesn't run. The report says so, and **a page it couldn't read never counts as clean.** Open that page in a private window of Chrome or Firefox, save it as **Webpage, Complete** and add the HTML file as `file`. "HTML only" and Safari save the page as it was before the scripts ran.
 
 **4. Check again later.** Save a report each time and compare the two.
 
@@ -112,13 +114,13 @@ The tool requests the pages in your list, signed out, and nothing else. It doesn
 
 Reports mask emails, phone numbers, street addresses, birthdays and your private words, so your agent doesn't have to see them. **Names, employers, places and page addresses are shown.** Nothing is uploaded.
 
-Your list says which accounts belong together. So does a report. `init` makes the list readable only by you, and git ignores JSON files in this folder. **If you ask an AI agent to run a check, its provider will see that list of pages too.** To keep a separate account from it, run the check yourself.
+Your list says which accounts belong together. So does a report. `init` makes the list readable only by you, and git ignores JSON files in this folder. Anywhere else, keep both out of your repository. **If you ask an AI agent to run a check, its provider will see that list of pages too.** To keep a separate account from it, run the check yourself.
 
 ## What it can't tell you
 
 - **That an account is anonymous.** No ties found means none of the ones in the table above. Writing style, photos, posting times, friends and old leaks can all give someone away.
 - **What the site knows.** It sees what a signed-out visitor gets. Pages behind a login and older copies in web archives aren't checked.
-- **Everything on a page.** Pages that load with scripts may show more in a browser. It can't read text in pictures. Street addresses in ordinary text are only recognized in English, and so are birthdays. A phone number can be missed when nothing around it says that it's one, like eight digits in a row.
+- **Everything on a page.** Pages that load partly with scripts show more in a browser. It can't read text in pictures. Street addresses in ordinary text are only recognized in English, and so are birthdays. A phone number can be missed when nothing around it says that it's one, like eight digits in a row.
 - **Whose detail it is.** An email in a comment on your page is still on your page. A business can have a good reason to show its address. Two unrelated sites can share an ID that came from their website builder, and a service can print its own phone number on everyone's page. Look before you remove something.
 
 It's made for your own pages. Please don't list someone else's.

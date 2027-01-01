@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import './proxy.js'
+import { spawnSync } from 'node:child_process'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { check, create } from './list.js'
@@ -59,7 +60,10 @@ async function main(argv) {
     const list = create(urls, values.mine)
     try { writeFileSync(path, JSON.stringify(list, null, 2) + '\n', {flag: 'wx', mode: 0o600}) }
     catch (error) { throw new Error(error.code === 'EEXIST' ? path + ' already exists' : 'Could not write ' + path) }
-    return console.log(printable('Wrote ' + path + ' with ' + urls.length + (urls.length === 1 ? ' page' : ' pages') + '. Keep it private.'))
+    // Status 1 means that the file is in a repository and not ignored there.
+    const {status} = spawnSync('git', ['-C', dirname(resolve(path)), 'check-ignore', '-q', basename(path)])
+    return console.log(printable('Wrote ' + path + ' with ' + urls.length + (urls.length === 1 ? ' page' : ' pages') + '. Keep it private.' +
+      (status === 1 ? ' Git doesn’t ignore it here, so a commit could include it.' : '')))
   }
   if (action === 'compare') {
     const changes = compare(...files.map(load))

@@ -44,12 +44,14 @@ function readTag(html, at) {
 }
 
 export function parse(html, base) {
-  const page = {text: '', pieces: '', title: '', meta: {}, links: [], props: [], data: [], source: ''}
-  const open = [] // Elements with an itemprop or itemscope, and the svg and template elements to skip
-  let text = '', at = 0
+  const page = {text: '', shown: '', pieces: '', title: '', meta: {}, links: [], props: [], data: [], source: ''}
+  const open = [] // Elements with an itemprop or itemscope, noscript, and the svg and template elements to skip
+  let text = '', shown = '', at = 0
   const say = part => {
     if (open.some(item => item.skip)) return
     text += part
+    // A browser doesn't show what stands in <noscript>, like "Please enable JavaScript".
+    if (!open.some(item => item.tag === 'noscript')) shown += part
     for (const item of open) if (item.prop) item.text += part
   }
   while (at < html.length) {
@@ -120,13 +122,14 @@ export function parse(html, base) {
     const skip = tag === 'svg' || tag === 'template'
     const wanted = prop && attrs.content === undefined
     if (open.length >= 100 || open.some(item => item.skip)) continue
-    if (!empty.has(tag) && (skip || wanted || attrs.itemscope !== undefined)) {
+    if (!empty.has(tag) && (skip || tag === 'noscript' || wanted || attrs.itemscope !== undefined)) {
       open.push({tag, depth: 1, skip, prop: wanted && prop, text: '', scope: attrs.itemscope !== undefined,
         person: /\/(Person|ProfilePage|PostalAddress)$/i.test(attrs.itemtype ?? '')})
     }
   }
   const lines = value => value.split('\n').map(squash).filter(Boolean).join('\n')
   page.text = lines(text.replaceAll(edge, ''))
+  page.shown = lines(shown)
   page.pieces = lines(text.replace(/[^\S\n]+/g, ' ').replace(/[ \n]?\u0001[ \n\u0001]*/g, space => space.includes('\n') ? '\n' : space.includes(' ') ? ' ' : edge))
   // Page data often writes @ and / as \u0040 and \/.
   page.source = decode(html.replace(/\\u00([0-7][\da-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))).replaceAll('\\/', '/'))
