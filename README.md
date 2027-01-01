@@ -74,7 +74,7 @@ node src/cli.js init me.json https://github.com/you https://you.example --mine
 
 | | |
 | --- | --- |
-| **private** | Words that shouldn't be on any of your pages, or on one page. An old street, a school, a phone number. |
+| **private** | Words that shouldn't be on any of your pages, or on one page. An old street, a school, a phone number. A phone number is found with or without its country code. |
 | **accept** | Details you show on purpose: `email`, `phone`, `address` or `birthday`. |
 | **apart** | A page that shouldn't be connected to the others. |
 | **commits** | For a GitHub profile. Reads the latest 100 commits in each of your five most recently updated repositories, and your own latest 100 where other people commit more. Finds your name and email there, and commits made under a name, email or username from your other pages. |
@@ -100,7 +100,7 @@ node src/cli.js compare before.json after.json
 
 | | |
 | --- | --- |
-| **Contact details** | Emails, phone numbers, street addresses and birthdays. In the text, in links, and in the data that search engines and agents read. |
+| **Contact details** | Emails, phone numbers, street addresses and birthdays. In the text, in links, and in the data that search engines and agents read. Phone numbers are recognized the way people write them in different countries, and emails also when Cloudflare hides them from scripts. |
 | **Connections to a page you keep apart** | A link, your name, a username, an email, a phone number, a Gravatar picture made from the same email, or a shared Google Analytics, Tag Manager or AdSense ID. |
 | **Disagreements** | A different employer or place from one page to the next. |
 
@@ -118,7 +118,7 @@ Your list says which accounts belong together. So does a report. `init` makes th
 
 - **That an account is anonymous.** No ties found means none of the ones in the table above. Writing style, photos, posting times, friends and old leaks can all give someone away.
 - **What the site knows.** It sees what a signed-out visitor gets. Pages behind a login and older copies in web archives aren't checked.
-- **Everything on a page.** Pages that load with scripts may show more in a browser. It can't read text in pictures. Street addresses in ordinary text are only recognized in English, and so are birthdays.
+- **Everything on a page.** Pages that load with scripts may show more in a browser. It can't read text in pictures. Street addresses in ordinary text are only recognized in English, and so are birthdays. A phone number can be missed when nothing around it says that it's one, like eight digits in a row.
 - **Whose detail it is.** An email in a comment on your page is still on your page. A business can have a good reason to show its address. Two unrelated sites can share an ID that came from their website builder, and a service can print its own phone number on everyone's page. Look before you remove something.
 
 It's made for your own pages. Please don't list someone else's.

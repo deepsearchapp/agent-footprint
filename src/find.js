@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto'
-import { squash } from './page.js'
+import { edge, squash } from './page.js'
+import { digits, phones, same } from './phone.js'
 
 const plain = text => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
-const digits = text => text.replace(/\D/g, '')
 const list = value => value === undefined || value === null ? [] : Array.isArray(value) ? value : [value]
 
 const months = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?'
 // The key in https://key@errors.example/1 is not a mailbox.
 const email = /(?<![\w.%+@-]|:\/\/)[a-z\d][\w.%+-]{0,63}@(?:[a-z\d](?:[a-z\d-]{0,62})\.){1,4}[a-z]{2,24}(?![\w@-])/gi
 const spelled = /(?<![\w.%+-])([a-z\d][\w.%+-]{0,63}) ?[[({] ?at ?[\])}] ?([a-z\d-]{1,63}(?:(?: ?[[({] ?dot ?[\])}] ?|\.)[a-z\d-]{1,63}){0,3}(?: ?[[({] ?dot ?[\])}] ?|\.)[a-z]{2,24})\b/gi
-const phone = /(?<![\w.+/-])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}|\(\d{3}\) ?\d{3}[ .-]\d{4}|\d{3}([.-])\d{3}\1\d{4})(?![\w/-])/g
+// The same with edges inside. An edge can split an address, or part it from the next word.
+const marked = /(?<![\w.%+@-]|@\u0001|:\/\/)[a-z\d][\w.%+\u0001-]{0,70}@(?:[a-z\d\u0001][a-z\d\u0001-]{0,70}\.){1,4}[a-z\u0001]{2,30}(?![\w@-])/gi
 const street = /\b\d{1,5}[a-z]? (?:[A-Z][\p{L}'’]+ ){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Boulevard|Blvd|Court|Ct|Terrace|Close|Crescent|Way)\b/gu
 const birthday = new RegExp(`\\b(?:born(?: on| in)?|birthday(?: is)?|date of birth|b-?day)\\b[ :–—-]{1,3}((?:\\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:${months})|(?:${months}) \\d{1,2}(?:st|nd|rd|th)?)(?:,? (?:19|20)\\d\\d)?|(?:19|20)\\d\\d(?:-\\d\\d-\\d\\d)?|\\d{1,2}[./]\\d{1,2}[./](?:19|20)\\d\\d)\\b`, 'gi')
 const proper = "(\\p{Lu}[\\p{L}\\d&'’-]*(?:,? \\p{Lu}[\\p{L}\\d&'’-]*){0,3})"
@@ -19,6 +20,14 @@ const tracker = /\b(?:G-[A-Z\d]{8,12}|GTM-[A-Z\d]{5,9}|UA-\d{4,10}-\d{1,3}|ca-pu
 
 const notMail = /\.(png|jpe?g|gif|svg|webp|avif|ico|css|js|mjs|json|html?)$|@(?:[\w-]+\.)*(?:sentry\.io|sentry\.wixpress\.com|noreply\.github\.com|example\.(?:com|net|org))$|^(?:no-?reply|git)@/i
 const mail = text => squash(text).toLowerCase().replace(/[.]+$/, '')
+
+function* emails(pieces) {
+  for (const [found] of pieces.matchAll(marked)) {
+    const parts = found.replace(/\u0001(?=[.%+@-])|(?<=[.%+@-])\u0001/g, '').split(edge)
+    const whole = parts.filter(part => part.match(email)?.[0] === part)
+    yield* whole.length ? whole : [parts.join('')]
+  }
+}
 
 // A date is described, never shown.
 function born(value) {
@@ -60,12 +69,19 @@ function structured(roots, add) {
 // Everything the page gives away: {kind, key, value, where, seen, other}. The key is the real value. It never leaves this process.
 // With "other" it's somebody's email in the commits, which only matters if it's also on another of your pages.
 export function find(page, privates) {
-  const found = new Map()
+  const found = new Map(), numbers = new Map()
   // On Mastodon and similar services you@host is the account's name, not a mailbox.
   const account = page.name.replace(/^([^/]+)\/@?([^/]+)$/, '$2@$1').toLowerCase()
   const put = (kind, key, value, where, seen, other = false) => {
     const id = kind + '\0' + key
     if (key && !found.has(id)) found.set(id, {kind, key, value, where, seen, other})
+  }
+  // With and without its country code, one number counts once.
+  const putPhone = (key, where, seen) => {
+    const alike = numbers.get(key.slice(-7)) ?? []
+    if (key.length < 7 || key.length > 15 || alike.some(fact => same(fact.key, key))) return
+    put('phone', key, key, where, seen)
+    if (alike.length < 50) numbers.set(key.slice(-7), [...alike, found.get('phone\0' + key)])
   }
   const add = (where, seen, other) => (kind, raw) => {
     const value = squash(String(raw)).slice(0, 200)
@@ -73,17 +89,17 @@ export function find(page, privates) {
       const key = mail(value.replace(/^mailto:/i, ''))
       if (key.match(email)?.[0] === key && !notMail.test(key) && key !== account) put(kind, key, key, where, seen, other)
     } else if (kind === 'phone') {
-      const key = digits(value)
-      if (key.length >= 7 && key.length <= 15) put(kind, key, key, where, seen)
+      // A link or page data can hold several numbers.
+      for (const one of digits(value).length > 15 ? phones('tel ' + value) : [value]) putPhone(digits(one), where, seen)
     } else if (kind === 'birthday') put(kind, born(value) + plain(value), born(value), where, seen)
     else if (kind === 'employer') put(kind, plain(value).replace(/^@/, ''), value.replace(/^@/, ''), where, seen)
     else put(kind, plain(value), value, where, seen)
   }
 
   const text = add('text', true)
-  for (const [kind, pattern] of [['email', email], ['phone', phone], ['address', street]]) {
-    for (const [value] of page.text.matchAll(pattern)) text(kind, value)
-  }
+  for (const value of emails(page.pieces)) text('email', value)
+  for (const value of phones(page.pieces.replaceAll(edge, ' '))) text('phone', value)
+  for (const [value] of page.text.matchAll(street)) text('address', value)
   for (const [, user, host] of page.text.matchAll(spelled)) text('email', user + '@' + host.replace(/ ?[[({] ?dot ?[\])}] ?/gi, '.'))
   for (const [kind, pattern] of [['birthday', birthday], ['location', place], ['employer', work]]) {
     for (const [, value] of page.text.matchAll(pattern)) text(kind, value)
@@ -103,7 +119,7 @@ export function find(page, privates) {
   const description = page.meta.description ?? page.meta['og:description'] ?? ''
   const hidden = add('page description', false)
   for (const [value] of description.matchAll(email)) hidden('email', value)
-  for (const [value] of description.matchAll(phone)) hidden('phone', value)
+  for (const value of phones(description)) hidden('phone', value)
   for (const [kind, pattern] of [['birthday', birthday], ['location', place], ['employer', work]]) {
     for (const [, value] of description.matchAll(pattern)) hidden(kind, value)
   }
@@ -122,7 +138,7 @@ export function find(page, privates) {
     ...people.map(({name, email, repo}) => ['commits in ' + repo, name + ' ' + email])]
   for (const word of privates) {
     const number = digits(word).length >= 7 && !/\p{L}/u.test(word)
-    const tidy = value => number ? value.replace(/(\d)[ ().\-/]+(?=\d)/g, '$1') : squash(plain(value))
+    const tidy = value => number ? value.replace(/(\d)[ ()./\u2010-\u2015-]+(?=\d)/g, '$1') : squash(plain(value))
     const wanted = number ? digits(word) : squash(plain(word))
     const inside = value => {
       for (let at = value.indexOf(wanted); at >= 0; at = value.indexOf(wanted, at + 1)) {
@@ -131,7 +147,9 @@ export function find(page, privates) {
       return false
     }
     const spot = spots.find(([, value]) => inside(tidy(value)))
+    const phone = number && !spot && numbers.get(wanted.slice(-7))?.find(fact => same(fact.key, wanted))
     if (spot) put('private', wanted, word, spot[0], spot[0] === 'text')
+    else if (phone) put('private', wanted, word, phone.where, phone.seen)
   }
   return [...found.values()]
 }

@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import { fingerprints, find, gravatars, plain, trackers } from './find.js'
 import { address, check, handle, validate } from './list.js'
 import { squash } from './page.js'
+import { same } from './phone.js'
 import { read } from './read.js'
 
 const contact = ['email', 'phone', 'address', 'birthday', 'private']
@@ -71,7 +72,8 @@ function tie(a, b) {
     if (commit) add('username', wanted, 'commits in ' + commit.repo, false)
   }
   for (const {kind, key, seen, where, other: theirs} of a.facts) {
-    const twin = ['email', 'phone'].includes(kind) && b.facts.find(fact => fact.kind === kind && fact.key === key && !(theirs && fact.other))
+    const match = kind === 'phone' ? same : (x, y) => x === y
+    const twin = ['email', 'phone'].includes(kind) && b.facts.find(fact => fact.kind === kind && match(fact.key, key) && !(theirs && fact.other))
     // On one service, its own address or one that is only in the code of both pages says nothing about their owners.
     if (!twin || kind === 'email' && (!personal(key) || !elsewhere && [where, twin.where].every(place => place === 'page source'))) continue
     // If neither is on screen, say where it is on the page that should be separate.
