@@ -4,7 +4,7 @@ import { address, check, handle } from './list.js'
 import { parse } from './page.js'
 
 const limit = 10 * 1024 * 1024
-const headers = {'user-agent': 'agent-footprint/1.0.0 (+https://github.com/deepsearchapp/agent-footprint)'}
+const headers = {'user-agent': 'agent-footprint/1.1.0 (+https://github.com/deepsearchapp/agent-footprint)'}
 const save = 'Save it from a private window and add "file"'
 
 async function get(url, accept) {
