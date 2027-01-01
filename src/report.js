@@ -1,7 +1,6 @@
 import { createHmac } from 'node:crypto'
-import { fingerprints, find, gravatars, plain, trackers } from './find.js'
+import { fingerprints, find, gravatars, plain, says, trackers, words } from './find.js'
 import { address, check, handle, validate } from './list.js'
-import { squash } from './page.js'
 import { same } from './phone.js'
 import { read } from './read.js'
 
@@ -46,9 +45,12 @@ function mentions(page, {name}) {
   if (page.links.some(({url}) => under(url)) || spot(page.source.replace(mailbox, ' '))) return {where: 'page source', seen: false}
 }
 
+// A first name alone says little. Chinese, Japanese and Korean write a full name without a space.
+const full = name => /\S \S/.test(name) || [...name].length > 2 && /[\p{scx=Hani}\p{scx=Hang}]/u.test(name)
+
 function tie(a, b) {
   const ties = []
-  const add = (by, value, where, seen) => ties.push({by, value, where, seen})
+  const add = (by, value, where, seen, text) => ties.push({by, value, where, seen, text})
   const elsewhere = service(a.host) !== service(b.host)
   const personal = email => elsewhere || service(email.split('@')[1]) !== service(a.host)
   for (const [from, to] of [[a, b], [b, a]]) {
@@ -57,11 +59,11 @@ function tie(a, b) {
   }
   for (const [from, to] of [[a, b], [b, a]]) {
     for (const {kind, key, value} of to.facts) {
-      if (kind !== 'name' || !/\S \S/.test(value) || ties.some(({by, value: known}) => by === 'name' && plain(known) === key)) continue
-      const says = text => (' ' + squash(plain(text)).replace(/[^\p{L}\d]+/gu, ' ') + ' ').includes(' ' + key.replace(/[^\p{L}\d]+/gu, ' ') + ' ')
-      const commit = from.people?.find(({name}) => says(name))
-      if (says(from.text)) add('name', value, 'text', true)
-      else if (says(from.source)) add('name', value, 'page source', false)
+      if (kind !== 'name' || !full(value) || ties.some(({by, value: known}) => by === 'name' && plain(known) === key)) continue
+      const wanted = words(value)
+      const commit = from.people?.find(({name}) => says(words(name), wanted))
+      if (says(from.textWords ??= words(from.text), wanted)) add('name', value, 'text', true)
+      else if (says(from.sourceWords ??= words(from.source), wanted)) add('name', value, 'page source', false)
       else if (commit) add('name', value, 'commits in ' + commit.repo, false)
     }
   }
@@ -84,9 +86,9 @@ function tie(a, b) {
     const mail = site && from.facts.find(({kind, key}) => kind === 'email' && key.endsWith('@' + to.host))
     if (mail && !ties.some(({by, value}) => by === 'email' && value === mail.key)) add('email', mail.key, mail.where, mail.seen)
     const pictures = gravatars(from)
-    if (to.facts.some(({kind, key, other}) => kind === 'email' && !other && personal(key) && fingerprints(key).some(hash => pictures.has(hash)))) {
-      add('picture', 'a Gravatar picture made from the same email', 'page source', false)
-    }
+    const source = to.facts.find(({kind, key, other}) => kind === 'email' && !other && personal(key) && fingerprints(key).some(hash => pictures.has(hash)))
+    if (source) add('picture', 'a Gravatar picture made from the same email', 'page source', false,
+      'the Gravatar picture on ' + from.name + ' is made from ' + mask('email', source.key) + ' on ' + to.name)
   }
   if (elsewhere) {
     const [ids, others] = [trackers(a), trackers(b)]
@@ -96,16 +98,16 @@ function tie(a, b) {
 }
 
 const agree = (kind, a, b) => {
-  const parts = [a, b].map(value => plain(value).split(',').map(part => part.replace(/[^\p{L}\d]+/gu, ' ').trim()))
-  const [x, y] = parts.map(value => value.join(' '))
-  return x === y || (' ' + x + ' ').includes(' ' + y + ' ') || (' ' + y + ' ').includes(' ' + x + ' ') || kind === 'location' && parts[0][0] === parts[1][0]
+  const [x, y] = [a, b].map(words)
+  const [near, far] = [a, b].map(value => words(value.split(',')[0]))
+  return says(x, y) || says(y, x) || kind === 'location' && near === far
 }
 
 export function examine(list, pages, now = new Date()) {
   const id = (...parts) => createHmac('sha256', list.key).update(JSON.stringify(parts)).digest('hex').slice(0, 12)
-  const secrets = [...list.private ?? [], ...list.profiles.flatMap(profile => profile.private ?? [])].map(plain)
+  const secrets = [...list.private ?? [], ...list.profiles.flatMap(profile => profile.private ?? [])].map(words).filter(Boolean)
   const show = (kind, value) => contact.includes(kind) || kind === 'tracker' ? mask(kind, value)
-    : secrets.some(secret => plain(value).includes(secret)) ? initials(value) : value
+    : secrets.some(secret => words(value).includes(secret)) ? initials(value) : value
   const findings = []
 
   const all = pages.map((page, i) => ({...page, ...list.profiles[i], host: address(page.url).host,
@@ -120,10 +122,10 @@ export function examine(list, pages, now = new Date()) {
   }
   readable.forEach((a, i) => readable.slice(i + 1).forEach(b => {
     const apart = Boolean(a.apart || b.apart)
-    for (const {by, value, where, seen} of tie(a, b)) {
+    for (const {by, value, where, seen, text} of tie(a, b)) {
       if (!apart && by !== 'link') continue
       findings.push({id: id('tie', by, value, a.name, b.name), kind: 'tie', by, pages: a.apart ? [a.name, b.name] : [b.name, a.name],
-        value: show(by, value), where, hidden: !seen, review: apart})
+        value: text ?? show(by, value), where, hidden: !seen, review: apart})
     }
   }))
   for (const kind of ['employer', 'location']) {

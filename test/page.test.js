@@ -92,6 +92,17 @@ test('hidden data is told apart from what a visitor sees', () => {
     ['email', 'left@you.example', 'page source', false], ['email', 'state@you.example', 'page source', false]])
 })
 
+test('data behind a page is not called hidden if the page shows it', () => {
+  const person = {'@type': 'Person', name: 'Mara Finch', birthDate: '1990-05-09', worksFor: {name: 'Tern Bakery Ltd.'},
+    homeLocation: {address: {addressLocality: 'Port Ellery', addressCountry: 'GB'}}, streetAddress: 'Hauptstraße 5'}
+  const html = `<meta name="author" content="Mara Finch"><script type="application/ld+json">${JSON.stringify(person)}</script>`
+  const spots = text => see(html + text).map(([kind, , where, seen]) => [kind, where, seen]).sort()
+  const shown = spots('<p>MARA FINCH, *1990/05/09 <p>I bake at Tern Bakery, Ltd in Port <b>Ellery</b>. HAUPTSTRASSE 5')
+  assert.deepEqual(shown, ['address', 'birthday', 'employer', 'location', 'name'].map(kind => [kind, 'text', true]))
+  const hidden = spots('<p>Tamara Finchley, Ternbakery Ltd, Port Ellerytown, 1990, Hauptstraße 55')
+  assert.deepEqual(hidden.map(([kind, , seen]) => [kind, seen]), ['address', 'birthday', 'employer', 'location', 'name'].map(kind => [kind, false]))
+})
+
 test('names, jobs and places of other people are left out', () => {
   assert.deepEqual(see(`<script type="application/ld+json">${JSON.stringify({'@graph': [
     {'@type': 'ProfilePage', mainEntity: {'@type': 'Person', name: 'Mara Finch'}},
@@ -117,6 +128,19 @@ test('private words match accented letters in any code and numbers with or witho
   assert.equal(spot('<p>Call +44 (0)20 7946 0958', '020 7946 0958'), 'text')
   assert.equal(spot('<a href="tel:02079460958">Call</a>', '+44 20 7946 0958'), 'link')
   assert.equal(spot('<p>Call 0161 946 0958', '+44 20 7946 0958'), undefined)
+})
+
+test('private words are found however they are spelled and in any script', () => {
+  const spot = (text, word) => see('<p>' + text, [word]).find(([kind]) => kind === 'private')?.[2]
+  for (const [text, word] of [
+    ['Sean O’Brien, 14 King’s Road', "O'Brien"], ['Sean O’Brien, 14 King’s Road', "14 King's Road"], ['Jean\u2011Pierre', 'Jean-Pierre'],
+    ['KADIKÖY, İSTANBUL', 'Kadıköy'], ['Kadikoy, Istanbul', 'İstanbul'], ['HAUPTSTRASSE 5', 'Hauptstraße 5'],
+    ['東京都渋谷区に住んでいます', '渋谷区'], ['佐藤です', '佐藤'], ['我叫王小明，住在杭州', '王小明'], ['저는 김철수입니다', '김철수'], ['ผมชื่อสมชายครับ', 'สมชาย'],
+    ['Ternのパン', 'Tern'], ['QQ号123456789欢迎', '123456789'], ['גדלתי בתל אביב', 'תל אביב'], ['أعيش بالقاهرة', 'القاهرة'], ['see you ^_^ bye', '^_^']
+  ]) assert.equal(spot(text, word), 'text', word)
+  for (const [text, word] of [['ありがとうございます', 'かとう'], ['저는 김철순입니다', '김철수'], ['Kadıköylü', 'Kadıköy'], ['מתל אביבי', 'תל אביב'], ['see you', '^_^']]) {
+    assert.equal(spot(text, word), undefined, word + ' is not in ' + text)
+  }
 })
 
 test('broken markup is read to the end', () => {
