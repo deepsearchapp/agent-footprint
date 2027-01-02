@@ -147,6 +147,8 @@ test('broken markup is read to the end', () => {
   const page = parse('<title>A &amp; B</title><p title="1 > 0">One<br>two <b>bold</b>er 3 < 4 <svg><title>icon</title><text>no</text></svg>after<script>let a = "<p>no</p>"</script><p>end', 'https://you.example/')
   assert.equal(page.title, 'A & B')
   assert.equal(page.text, 'One\ntwo bolder 3 < 4\nafter\nend')
+  const drawing = parse('<svg><title/><path d="M0 0"/></svg><title>Ana</title><p>ana@you.example', 'https://you.example/')
+  assert.deepEqual([drawing.title, drawing.text], ['Ana', 'ana@you.example'])
   for (const html of ['<', '<!--', '<a href="', '<script>', '</', '<p', '&#x110000;', '<!', '']) assert.doesNotThrow(() => parse(html, 'https://you.example/'))
 })
 

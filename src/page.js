@@ -87,7 +87,8 @@ export function parse(html, base) {
     }
     for (const item of open) if (item.tag === tag && !empty.has(tag)) item.depth++
 
-    if (['script', 'style', 'title', 'textarea'].includes(tag)) {
+    // In a drawing, <title/> has no end tag.
+    if (['script', 'style', 'title', 'textarea'].includes(tag) && !(tag === 'title' && open.some(item => item.skip))) {
       const close = new RegExp('</' + tag, 'gi')
       close.lastIndex = at
       const stop = close.exec(html)?.index ?? html.length
